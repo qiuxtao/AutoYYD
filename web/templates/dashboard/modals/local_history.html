@@ -1,0 +1,36 @@
+    <!-- Local History Modal -->
+    <div class="modal-overlay" id="localHistoryModal">
+        <div class="modal-box" style="max-width: 750px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 24px;">
+                <h2 class="panel-title" id="localHistoryModalTitle">运行日志</h2>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn btn-danger" id="clearLocalHistoryBtn"
+                        style="display:none; padding:6px 16px; font-size:13px;" onclick="clearLocalHistory()">清除日志</button>
+                    <button class="btn btn-secondary" id="exportLocalHistoryBtn"
+                        style="display:none; padding:6px 16px; font-size:13px;" onclick="exportLocalHistory()">导出日志</button>
+                </div>
+            </div>
+            <div id="localHistoryLoading"
+                style="display:none; text-align:center; padding: 20px; color: var(--text-secondary);">
+                正在加载本地日志...
+            </div>
+            <div id="localHistoryError" style="display:none; color: var(--danger); text-align: center; padding: 20px;">
+            </div>
+            <div id="localHistoryTableContainer"
+                style="display:none; max-height: 450px; overflow-y: auto; padding-right: 8px;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width: 25%">记录时间</th>
+                            <th style="width: 15%">执行状态</th>
+                            <th style="width: 60%">结果输出</th>
+                        </tr>
+                    </thead>
+                    <tbody id="localHistoryTableBody"></tbody>
+                </table>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost" onclick="closeModal('localHistoryModal')">关闭</button>
+            </div>
+        </div>
+    </div>

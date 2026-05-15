@@ -1,0 +1,26 @@
+        <!-- Tab: Logs -->
+        <div id="tab-pane-logs" class="tab-pane">
+            <div class="glass-panel"
+                style="height: calc(100vh - 250px); display: flex; flex-direction: column; margin-bottom: 0;">
+                <div class="panel-header" style="flex-shrink: 0; flex-wrap: nowrap; gap: 8px;">
+                    <h2 class="panel-title" style="flex-shrink:0;">系统运行日志</h2>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap: nowrap;">
+                        <button class="btn btn-warning" onclick="clearSystemLogs()" id="clearLogBtn" style="padding: 4px 10px; font-size: 12px; height: 32px; white-space: nowrap;">
+                            清除日志
+                        </button>
+                        <div style="display:flex; align-items:center; gap:6px; background:rgba(255,255,255,0.05); padding:2px 8px; border-radius:20px; border:1px solid rgba(255,255,255,0.1); height: 32px; white-space: nowrap;">
+                            <span style="font-size:11px; color:var(--text-muted); font-weight:500;">自动刷新</span>
+                            <label class="switch" style="margin-bottom:0; transform:scale(0.85);">
+                                <input type="checkbox" id="autoRefreshLogToggle" checked onchange="toggleAutoRefreshLogs()">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div
+                    style="background: rgba(0,0,0,0.5); border: 1px solid var(--glass-border); border-radius: 12px; padding: 16px; flex: 1; display: flex; flex-direction: column; min-height: 0;">
+                    <pre id="logContent"
+                        style="margin: 0; color: #a3b8cc; font-family: monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-y: auto; flex: 1; overscroll-behavior: contain;">正在连接日志流...</pre>
+                </div>
+            </div>
+        </div> <!-- End Tab Logs -->

@@ -1,0 +1,217 @@
+        @media screen and (max-width: 768px) {
+            #historyTable td, #historyTable th {
+                padding: 10px 1px !important;
+                font-size: 9.5px !important; /* 为了挤进 6 列极力压缩字号 */
+                letter-spacing: -0.3px;
+            }
+            #historyTable th {
+                white-space: nowrap !important;
+            }
+            #historyTable .badge {
+                padding: 2px 2px !important;
+                font-size: 0.85em !important;
+                white-space: nowrap;
+            }
+        }
+
+        /* ======= 云端记录模态框 Header 布局 (全局/桌面端) ======= */
+        .history-header-new {
+            display: flex !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            gap: 12px !important;
+            flex-wrap: nowrap !important;
+            width: 100% !important;
+            margin-bottom: 10px !important;
+            flex-shrink: 0 !important;
+        }
+
+        #historyHeaderCloseBtn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(255, 255, 255, 0.08); /* 轻微背景 */
+            color: var(--danger); /* 红色醒目 */
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: all 0.2s ease;
+        }
+
+        #historyHeaderCloseBtn:hover {
+            background: rgba(255, 255, 255, 0.15);
+            transform: scale(1.1);
+        }
+
+        /* 桌面端: 标题 + 补全信息 [弹簧] 学期选择 + 统计 + 关闭 */
+        #history_term_modern_container {
+            width: 180px !important; /* 统一所有设备的学期选择器宽度 */
+            min-width: 180px !important;
+            max-width: 180px !important;
+            flex-shrink: 0 !important;
+            margin-left: auto !important; /* 弹簧：将自身及其右侧元素推向最右侧 */
+        }
+
+        #termStats {
+            margin-left: 0 !important;
+            display: flex;
+            flex-direction: column; /* 上下堆叠 */
+            align-items: flex-end; /* 右对齐 */
+            justify-content: center;
+            gap: 2px;
+            white-space: nowrap;
+            font-size: 11px;
+            line-height: 1.2;
+        }
+
+        /* 紧凑型 ModernSelect 触发器 */
+        .history-header-new .select-search-trigger {
+            padding: 4px 16px 4px 10px !important; /* padding-right 控制箭头距右边缘的距离 */
+            min-height: 28px !important;
+            height: 28px !important;
+            font-size: 11.5px !important;
+            border-radius: 6px !important;
+            background: rgba(255, 255, 255, 0.05) !important;
+        }
+        
+        .history-header-new .select-search-trigger .select-search-value {
+            white-space: nowrap !important;
+            text-align: left;
+        }
+
+        .history-header-new .select-search-trigger:after {
+            width: 10px !important;
+            height: 10px !important;
+            margin-left: 6px !important; /* 文字与箭头之间的间距 */
+            flex-shrink: 0 !important;
+        }
+
+        /* 下拉面板：宽度精确对齐触发按钮，统一样式风格 */
+        .history-header-new .select-search-dropdown {
+            left: 0 !important;
+            right: 0 !important;
+            min-width: unset !important;
+            background: rgba(30, 41, 59, 0.95) !important;
+            backdrop-filter: blur(10px);
+            padding: 4px !important;
+            border-radius: 8px !important;
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+        }
+
+        /* 统一下拉菜单选项的字体、圆角和高亮色，与触发按钮高度匹配 */
+        .history-header-new .select-search-option {
+            padding: 8px 12px !important;
+            font-size: 11.5px !important;
+            border-radius: 6px !important;
+        }
+
+        .history-header-new .select-search-option.selected {
+            background: rgba(255, 255, 255, 0.1) !important;
+            color: #fff !important;
+        }
+        
+        .history-header-new .select-search-option:hover {
+            background: rgba(255, 255, 255, 0.05) !important;
+        }
+
+        /* ======= 云端记录模态框 Header 布局 (移动端 2x2 网格) ======= */
+        @media screen and (max-width: 768px) {
+            .history-header-new {
+                display: grid !important;
+                /* 三列: 均分标题、自适应学期选择、固定关闭按钮 */
+                grid-template-columns: minmax(0, 1fr) auto auto !important; 
+                grid-template-rows: auto auto !important;
+                gap: 12px 10px !important;
+                align-items: center !important;
+                flex-wrap: unset !important;
+                padding-bottom: 5px; /* 取代原有 marginBottom */
+            }
+
+            #historyModalTitle {
+                grid-column: 1 / 3 !important; /* 第一行标题横跨两列，留充足空间 */
+                grid-row: 1 !important;
+                font-size: 15px !important;
+                justify-self: start !important;
+                padding-right: 10px;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                transform-origin: left center;
+            }
+
+            #history_term_modern_container {
+                grid-column: 2 / 3 !important;
+                grid-row: 2 !important; /* 移动到第二行，在合格次数左边 */
+                width: 180px !important; /* 与桌面端统一 */
+                min-width: 180px !important;
+                max-width: 180px !important;
+                justify-self: end !important;
+                margin-left: 0 !important; /* 消除桌面的弹簧效果 */
+            }
+
+            #historyHeaderCloseBtn {
+                grid-column: 3 / 4 !important;
+                grid-row: 1 !important;
+                justify-self: end !important;
+            }
+
+            #historyButtonsWrapper {
+                grid-column: 1 / 2 !important;
+                grid-row: 2 !important;
+                justify-self: start !important;
+                display: flex !important;
+                align-items: center;
+                margin: 0 !important;
+            }
+
+            #loadDetailsBtn {
+                height: 28px !important;
+                min-height: 28px !important;
+                max-height: 28px !important;
+                padding: 0 10px !important;
+                font-size: 11.5px !important;
+                line-height: 28px !important;
+                margin: 0 !important;
+                transform-origin: left center;
+                overflow: hidden !important;
+                max-width: 80px !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+            }
+
+            #copyDataBtn {
+                display: none !important;
+            }
+
+            #termStats {
+                grid-column: 3 / 4 !important; /* 第三列最右侧 */
+                grid-row: 2 !important; /* 第二行 */
+                margin-left: 0 !important;
+                justify-self: end !important;
+                flex-direction: column !important; /* 确保移动端也是上下堆叠 */
+                align-items: flex-end !important;
+            }
+            
+            /* 移动端彻底隐藏底部遗留的 footer，交由全屏自己掌控 */
+            #historyModal .modal-footer {
+                display: none !important;
+            }
+
+            /* 移动端：让 modal-box 作为唯一滚动容器，消除嵌套滚动 */
+            #historyModal #historyTableContainer {
+                overflow-y: visible !important;
+                flex: unset !important;
+                min-height: unset !important;
+            }
+        }
+
+        /* 云端记录：消除表格末尾多余间距（所有设备） */
+        #historyTableBody table {
+            margin-bottom: 0 !important;
+        }
+        #historyTableBody tbody tr:last-child {
+            margin-bottom: 0 !important;
+        }

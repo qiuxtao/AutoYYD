@@ -1,0 +1,53 @@
+        <!-- Tab: Push Groups -->
+        <div id="tab-pane-push" class="tab-pane">
+            <div class="glass-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">消息推送管理</h2>
+                    <button class="btn btn-primary" onclick="openModal('pushGroupModal')">
+                        新增消息推送组
+                    </button>
+                </div>
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>标识名称</th>
+                                <th>目标账号/群号</th>
+                                <th>推送类型</th>
+                                <th>绑定账户数</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for pg in push_groups %}
+                            <tr>
+                                <td data-label="标识名称"><strong>{{ pg.name }}</strong></td>
+                                <td data-label="目标账号">{{ pg.qq_number }}</td>
+                                <td data-label="推送类型">
+                                    <span class="badge badge-neutral">
+                                        {{ '私聊' if pg.qq_notify_type == 'private' else ('Telegram' if pg.qq_notify_type == 'tgbot' else '群聊') }}
+                                    </span>
+                                </td>
+                                <td data-label="绑定账户数">
+                                    <span class="badge badge-primary">{{ pg.users|length }} 个</span>
+                                </td>
+                                <td>
+                                    <div class="action-cell" style="display:flex; gap:8px;">
+                                        <button class="btn btn-info" onclick='testPushGroup({{ pg.qq_number|tojson }}, {{ pg.qq_notify_type|tojson }})'>测试</button>
+                                        <button class="btn btn-warning" onclick='editPushGroup({{ pg.id }}, {{ pg.name|tojson }}, {{ pg.qq_number|tojson }}, {{ pg.qq_notify_type|tojson }}, {{ pg.users | map(attribute="id") | list | tojson }})'>编辑</button>
+                                        <button type="button" class="btn btn-danger" onclick="deletePushGroup({{ pg.id }})">删除</button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5">
+                                    <div class="empty-state">尚未配置任何推送组</div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div> <!-- End Tab Push -->

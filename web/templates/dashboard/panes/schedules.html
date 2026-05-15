@@ -1,0 +1,33 @@
+        <!-- Tab: Schedules -->
+        <div id="tab-pane-schedules" class="tab-pane">
+            <div class="glass-panel">
+                <div class="panel-header">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <h2 class="panel-title" style="margin-bottom:0;">任务组管理</h2>
+                        <span class="badge badge-success" style="font-size: 13px;">{{ users|selectattr("is_active", "equalto", True)|list|length }} 个活跃账户</span>
+                    </div>
+                    <button class="btn btn-primary" onclick="openModal('scheduleModal')">
+                        添加任务组
+                    </button>
+                </div>
+                <div class="table-responsive">
+                    <table style="table-layout: fixed; width: 100%;">
+                        <thead>
+                            <tr>
+                                <th style="width: 35%">账户归属 / 编组</th>
+                                <th style="width: 15%">上次运行状态</th>
+                                <th style="width: 20%">上次执行结束时间</th>
+                                <th style="width: 30%">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="schedulesTableBody">
+                            <tr>
+                                <td colspan="4">
+                                    <div class="empty-state">正在加载任务列表...</div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div> <!-- End Tab Schedules -->

@@ -1,0 +1,28 @@
+        /* 路线管理表格：后方数据列强制禁止换行 */
+        #routesTableContainer th, #routesTableContainer td {
+            white-space: nowrap;
+        }
+        #routesTableContainer th:nth-child(1), #routesTableContainer td:nth-child(1) {
+            white-space: normal;
+            word-break: break-all;
+        }
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 32px;
+            height: 18px;
+            margin: 0;
+            vertical-align: middle;
+        }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider {
+            position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: var(--glass-border); transition: .3s; border-radius: 34px;
+        }
+        .slider:before {
+            position: absolute; content: ""; height: 12px; width: 12px; left: 3px; bottom: 3px;
+            background-color: white; transition: .3s; border-radius: 50%;
+        }
+        input:checked + .slider { background-color: var(--primary); }
+        input:focus + .slider { box-shadow: 0 0 1px var(--primary); }
+        input:checked + .slider:before { transform: translateX(14px); }

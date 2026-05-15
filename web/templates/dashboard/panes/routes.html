@@ -1,0 +1,32 @@
+        <!-- Tab: Routes -->
+        <div id="tab-pane-routes" class="tab-pane">
+            <div class="glass-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">路线组管理</h2>
+                    <button class="btn btn-primary" onclick="createRouteGroup()">
+                        添加路线组
+                    </button>
+                </div>
+                <div class="table-responsive" id="routesTableContainer">
+                    <table style="table-layout: fixed; width: 100%;">
+                        <thead>
+                            <tr>
+                                <th style="width: 40%">路线文件 / 编组</th>
+                                <th style="width: 8%">耗时</th>
+                                <th style="width: 9%">配速</th>
+                                <th style="width: 9%">步频</th>
+                                <th style="width: 8%">里程</th>
+                                <th style="width: 26%">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="routeGroupsTableBody">
+                            <tr>
+                                <td colspan="6">
+                                    <div class="empty-state">正在加载路线库数据...</div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div> <!-- End Tab Routes -->

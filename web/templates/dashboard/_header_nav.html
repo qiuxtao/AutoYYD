@@ -1,0 +1,30 @@
+        <header class="header">
+            <div class="brand">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary)">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+                云运动控制台
+            </div>
+            <div class="header-actions">
+                <a href="/logout" class="btn btn-ghost logout-btn"
+                    style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: var(--danger);">退出登录</a>
+            </div>
+        </header>
+
+        <div class="mobile-tab-switcher">
+            <button type="button" class="mobile-tab-toggle" id="mobileTabToggle" aria-expanded="false" aria-controls="mobileTabMenu">
+                <span id="mobileTabCurrent">账户授权中心</span>
+                <span class="mobile-tab-caret" aria-hidden="true"></span>
+            </button>
+            <div class="mobile-tab-menu" id="mobileTabMenu" role="menu" aria-label="切换控制台栏目"></div>
+        </div>
+
+        <div class="nav-tabs">
+            <button class="nav-tab active" onclick="switchTab('accounts')" id="tab-btn-accounts">账户授权中心</button>
+            <button class="nav-tab" onclick="switchTab('schedules')" id="tab-btn-schedules">定时任务管理</button>
+            <button class="nav-tab" onclick="switchTab('routes')" id="tab-btn-routes">跑步路线管理</button>
+            <button class="nav-tab" onclick="switchTab('push')" id="tab-btn-push">消息推送管理</button>
+            <button class="nav-tab" onclick="switchTab('logs')" id="tab-btn-logs">系统运行日志</button>
+            <button class="nav-tab" onclick="switchTab('settings')" id="tab-btn-settings">系统高级设置</button>
+        </div>

@@ -1,0 +1,60 @@
+        <!-- Tab: Accounts -->
+        <div id="tab-pane-accounts" class="tab-pane active">
+            <div class="glass-panel">
+                <div class="panel-header">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <h2 class="panel-title" style="margin-bottom:0;">账号管理</h2>
+                        <span class="badge badge-success" style="font-size: 13px;">{{ users|selectattr("is_active", "equalto", True)|list|length }} 个活跃账户</span>
+                    </div>
+                    <button class="btn btn-primary" onclick="openModal('addUserModal')">
+                        添加新账户
+                    </button>
+                </div>
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>标识名称</th>
+                                <th>所属学校</th>
+                                <th>系统学号</th>
+                                <th>状态</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in users %}
+                            <tr>
+                                <td data-label="标识名称"><strong>{{ u.username }}</strong></td>
+                                <td data-label="所属学校" style="font-size: 12px; color: var(--text-muted);">{{ u.school_name or '-' }}</td>
+                                <td data-label="系统学号">{{ u.yun_username }}</td>
+                                <td data-label="状态">
+                                    <label class="switch">
+                                        <input type="checkbox" onchange="toggleUserActive({{ u.id }}, this)" {% if u.is_active %}checked{% endif %}>
+                                        <span class="slider"></span>
+                                    </label>
+                                </td>
+                                <td>
+                                    <div class="action-cell" style="display:flex; gap:8px;">
+                                        <button class="btn btn-info" onclick="viewHistory({{ u.id }}, '{{ u.username }}')">云端记录</button>
+                                        <button class="btn btn-secondary"
+                                            onclick="viewLocalHistory({{ u.id }}, '{{ u.username }}')">运行日志</button>
+                                        <button class="btn btn-warning" onclick="editUser({{ u.id }})">编辑</button>
+                                        <form id="delete-user-{{ u.id }}" action="/users/delete" method="POST" style="margin:0;">
+                                            <input type="hidden" name="user_id" value="{{ u.id }}">
+                                            <button type="button" class="btn btn-danger" onclick="showConfirmModal('确认删除', '确定要彻底删除此账户吗？此操作不可恢复。', () => document.getElementById('delete-user-{{ u.id }}').submit())">删除</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4">
+                                    <div class="empty-state">尚未配置任何自动化账户</div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div> <!-- End Tab Accounts -->

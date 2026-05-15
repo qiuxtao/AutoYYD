@@ -1,0 +1,63 @@
+    <!-- Add User Modal -->
+    <div class="modal-overlay" id="addUserModal">
+        <div class="modal-box">
+            <h2 class="panel-title" style="margin-bottom: 24px;">登录云运动账户</h2>
+            <form id="addUserForm" onsubmit="submitAddUser(event)">
+                <div class="form-group">
+                    <label class="form-label">面板显示名 (备注/姓名)</label>
+                    <input type="text" class="form-control" name="username" required placeholder="例如: 张三">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">所属学校</label>
+                    <div id="add_school_select_modern"></div>
+                    <input type="hidden" name="school_id" id="add_school_id">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">云运动学号</label>
+                    <input type="text" class="form-control" name="yun_username" id="add_yun_username" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">云运动密码</label>
+                    <input type="password" class="form-control" name="yun_password" id="add_yun_password" required>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('addUserModal')">取消</button>
+                    <button type="submit" class="btn btn-primary">保存并登录</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit User Modal -->
+    <div class="modal-overlay" id="editUserModal">
+        <div class="modal-box">
+            <h2 class="panel-title" style="margin-bottom: 24px;">编辑云运动账户</h2>
+            <form id="editUserForm" onsubmit="submitEditUser(event)">
+                <input type="hidden" name="user_id" id="edit_user_id">
+                <div class="form-group">
+                    <label class="form-label">面板显示名 (备注/姓名)</label>
+                    <input type="text" class="form-control" name="username" id="edit_username" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">所在学校</label>
+                    <div id="edit_school_select_modern"></div>
+                    <input type="hidden" name="school_id" id="edit_school_id">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">云运动学号</label>
+                    <input type="text" class="form-control" name="yun_username" id="edit_yun_username" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">云运动密码 (留空表示不修改)</label>
+                    <input type="password" class="form-control" name="yun_password" id="edit_yun_password"
+                        placeholder="********">
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('editUserModal')">取消</button>
+                    <button type="submit" class="btn btn-primary">保存修​​改</button>
+                </div>
+            </form>
+        </div>
+    </div>

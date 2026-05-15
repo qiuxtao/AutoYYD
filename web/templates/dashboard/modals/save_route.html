@@ -1,0 +1,14 @@
+    <!-- Save Route Modal -->
+    <div class="modal-overlay" id="saveRouteModal" style="z-index: 300;">
+        <div class="modal-box">
+            <h2 class="panel-title" style="margin-bottom: 24px;">抽取云端路线至图库</h2>
+                <div id="save_route_group_modern"></div>
+                <input type="hidden" id="save_route_group_select">
+            <input type="hidden" id="save_route_run_id">
+            <input type="hidden" id="save_route_mileage">
+            <div class="modal-footer">
+                <button class="btn btn-ghost" onclick="closeModal('saveRouteModal')">取消</button>
+                <button class="btn btn-primary" id="save_route_btn" onclick="executeSaveRoute()">确定保存</button>
+            </div>
+        </div>
+    </div>

@@ -1,0 +1,115 @@
+    <div class="modal-overlay" id="editScheduleModal">
+        <div class="modal-box">
+            <h2 class="panel-title" style="margin-bottom: 24px;">编辑任务组</h2>
+            <form action="/schedules/edit" method="POST">
+                <input type="hidden" name="group_id" id="edit_group_id">
+                
+                <div class="form-group">
+                    <label class="form-label">授权目标实例（可多选）</label>
+                    <div style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 8px; max-height: 150px; overflow-y: auto;">
+                        {% for u in users %}
+                        <div style="margin-bottom: 8px; display: flex; align-items: center; gap: 8px;">
+                            <input type="checkbox" name="user_ids" value="{{ u.id }}" id="edit_usr_{{ u.id }}" class="edit-group-user-cb" style="cursor: pointer;">
+                            <label for="edit_usr_{{ u.id }}" style="cursor: pointer; font-size: 14px; user-select: none;">{{ u.username }} ({{ u.yun_username }})</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label class="form-label">任务组自定义名称 (选填)</label>
+                    <input type="text" class="form-control" name="group_name" id="edit_group_name" placeholder="未命名任务组">
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">运行周期</label>
+                    <div style="display:flex; gap:8px; margin-top:4px;">
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="1" class="edit-group-rundays-cb" style="margin-right:2px;"> 周一</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="2" class="edit-group-rundays-cb" style="margin-right:2px;"> 周二</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="3" class="edit-group-rundays-cb" style="margin-right:2px;"> 周三</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="4" class="edit-group-rundays-cb" style="margin-right:2px;"> 周四</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="5" class="edit-group-rundays-cb" style="margin-right:2px;"> 周五</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="6" class="edit-group-rundays-cb" style="margin-right:2px;"> 周六</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="7" class="edit-group-rundays-cb" style="margin-right:2px;"> 周日</label>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label class="form-label">Cron 定时 (每日执行, 24小时制 HH:MM)</label>
+                    <input type="time" class="form-control" name="target_time" id="edit_sched_time" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">选择路线组</label>
+                    <div id="edit_sched_route_modern"></div>
+                    <select name="route_type" id="edit_sched_route" style="display:none;"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">防风控随机延迟 (最大延迟分钟数)</label>
+                    <input type="number" class="form-control" name="random_delay_minutes" id="edit_sched_delay" min="0"
+                        max="1440" value="0" placeholder="为 0 则准点执行">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('editScheduleModal')">取消</button>
+                    <button type="submit" class="btn btn-primary">保存修改</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="scheduleModal">
+        <div class="modal-box">
+            <h2 class="panel-title" style="margin-bottom: 24px;">创建自动化任务</h2>
+            <form action="/schedules/add" method="POST">
+                <div class="form-group">
+                    <label class="form-label">授权目标实例（可多选）</label>
+                    <div
+                        style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 8px; max-height: 150px; overflow-y: auto;">
+                        {% for u in users %}
+                        <div style="margin-bottom: 8px; display: flex; align-items: center; gap: 8px;">
+                            <input type="checkbox" name="user_ids" value="{{ u.id }}" id="usr_{{ u.id }}"
+                                style="cursor: pointer;">
+                            <label for="usr_{{ u.id }}" style="cursor: pointer; font-size: 14px; user-select: none;">{{
+                                u.username }} ({{ u.yun_username }})</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">任务组自定义名称 (选填)</label>
+                    <input type="text" class="form-control" name="group_name" placeholder="未命名任务组">
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">运行周期</label>
+                    <div style="display:flex; gap:8px; margin-top:4px;">
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="1" checked style="margin-right:2px;"> 周一</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="2" checked style="margin-right:2px;"> 周二</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="3" checked style="margin-right:2px;"> 周三</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="4" checked style="margin-right:2px;"> 周四</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="5" checked style="margin-right:2px;"> 周五</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="6" checked style="margin-right:2px;"> 周六</label>
+                        <label style="cursor:pointer; white-space:nowrap;"><input type="checkbox" name="run_days" value="7" checked style="margin-right:2px;"> 周日</label>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Cron 定时 (每日执行, 24小时制 HH:MM)</label>
+                    <input type="time" class="form-control" name="target_time" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">选择路线组</label>
+                    <div id="add_sched_route_modern"></div>
+                    <select name="route_type" id="add_sched_route" style="display:none;"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">防风控随机延迟 (最大延迟分钟数)</label>
+                    <input type="number" class="form-control" name="random_delay_minutes" min="0" max="1440" value="0"
+                        placeholder="为 0 则准点执行">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost" onclick="closeModal('scheduleModal')">取消</button>
+                    <button type="submit" class="btn btn-primary">挂载服务</button>
+                </div>
+            </form>
+        </div>
+    </div>

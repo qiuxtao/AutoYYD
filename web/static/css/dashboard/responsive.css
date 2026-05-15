@@ -1,0 +1,505 @@
+        /* =============== 移动端适配 =============== */
+        @media (max-width: 768px) {
+
+            /* --- 全局布局 --- */
+            .container {
+                padding: 16px 10px;
+            }
+
+            .header {
+                flex-direction: row;
+                gap: 10px;
+                align-items: center;
+                justify-content: space-between;
+                margin-bottom: 20px;
+            }
+
+            .brand {
+                font-size: 20px;
+                min-width: 0;
+            }
+
+            .header-actions {
+                flex-shrink: 0;
+            }
+
+            .header .logout-btn {
+                min-height: 34px;
+                padding: 6px 10px;
+                font-size: 12px;
+                border-radius: 9px;
+            }
+
+            /* --- 导航栏：移动端下拉切换 --- */
+            .mobile-tab-switcher {
+                display: block;
+            }
+
+            .nav-tabs {
+                display: none;
+            }
+
+            .nav-tab {
+                flex-shrink: 0;
+                font-size: 13px;
+                padding: 8px 14px;
+                border-radius: 10px;
+                white-space: nowrap;
+            }
+
+            /* --- 面板 --- */
+            .glass-panel {
+                padding: 14px;
+                border-radius: 14px;
+                margin-bottom: 16px;
+            }
+
+            .panel-header {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 12px;
+                margin-bottom: 16px;
+            }
+
+            .panel-header .btn {
+                width: 100%;
+                justify-content: center;
+            }
+
+            .panel-title {
+                font-size: 16px;
+            }
+
+            /* --- 表格：卡片化 --- */
+            table {
+                border: none;
+            }
+
+            thead {
+                display: none;
+            }
+
+            tbody tr {
+                display: block;
+                background: rgba(255, 255, 255, 0.03);
+                border: 1px solid var(--glass-border);
+                border-radius: 12px;
+                margin-bottom: 10px;
+                padding: 4px 0;
+            }
+
+            tbody tr:hover td {
+                background: transparent;
+            }
+
+            td {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                padding: 8px 14px !important;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.04) !important;
+                font-size: 13px;
+                text-align: right;
+                gap: 8px;
+                min-height: 0;
+            }
+
+            td:last-child {
+                border-bottom: none !important;
+            }
+
+            td::before {
+                content: attr(data-label);
+                font-weight: 500;
+                color: var(--text-muted);
+                font-size: 12px;
+                text-align: left;
+                flex-shrink: 0;
+                margin-right: auto;
+            }
+
+            /* 操作列：按钮在卡片底部全宽排列 */
+            td:has(.action-cell) {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            td:has(.action-cell)::before {
+                display: none;
+            }
+
+            .action-cell {
+                display: flex !important;
+                flex-wrap: wrap;
+                gap: 6px !important;
+                width: 100%;
+            }
+
+            .action-cell .btn,
+            .action-cell form {
+                flex: 1 1 calc(50% - 4px);
+                min-width: 0;
+            }
+
+            .action-cell form .btn {
+                width: 100%;
+            }
+
+            /* 折叠组行样式 */
+            .group-row {
+                background: rgba(59, 130, 246, 0.05) !important;
+            }
+
+            .child-row td {
+                padding-left: 14px !important;
+            }
+
+
+
+            /* --- 按钮触摸优化 --- */
+            .btn {
+                min-height: 40px;
+                font-size: 13px;
+                padding: 8px 14px;
+            }
+
+            .btn-xs {
+                min-height: 32px;
+                font-size: 11px;
+                padding: 4px 10px;
+            }
+
+            .btn-sm {
+                min-height: 36px;
+                font-size: 12px;
+            }
+
+            /* --- 模态框全屏适配 --- */
+            .modal-overlay {
+                align-items: flex-end;
+                padding: 0;
+            }
+
+            .modal-box {
+                max-width: 100%;
+                border-radius: 20px 20px 0 0;
+                padding: 20px 16px;
+                max-height: 90vh;
+                overflow-y: auto;
+                margin: 0;
+            }
+
+            .modal-overlay.active .modal-box {
+                transform: translateY(0) scale(1);
+            }
+
+            .modal-footer {
+                flex-direction: column;
+                gap: 8px;
+            }
+
+            .modal-footer .btn {
+                width: 100%;
+            }
+
+            .form-control,
+            .form-select {
+                font-size: 16px; /* 防止 iOS 缩放 */
+                padding: 10px 12px;
+            }
+
+            /* --- 日志面板 --- */
+            #tab-pane-logs .glass-panel {
+                height: calc(100vh - 180px);
+            }
+
+            #tab-pane-logs .panel-header {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+            }
+
+            #tab-pane-logs .panel-header > div {
+                justify-content: space-between;
+            }
+
+            #logContent {
+                font-size: 11px !important;
+                line-height: 1.4 !important;
+            }
+
+            /* --- 徽章 --- */
+            .badge {
+                font-size: 11px;
+                padding: 2px 8px;
+            }
+
+            /* --- code 标签 --- */
+            code {
+                font-size: 11px;
+                word-break: break-all;
+            }
+
+            /* --- 空状态 --- */
+            .empty-state {
+                padding: 24px 12px;
+                font-size: 13px;
+            }
+
+            /* --- 背景特效缩小 --- */
+            .blob-1 { width: 300px; height: 300px; }
+            .blob-2 { width: 250px; height: 250px; }
+
+            /* --- Toast 容器 --- */
+            #toastContainer {
+                left: 12px !important;
+                right: 12px !important;
+                max-width: none !important;
+            }
+
+            /* ===== 问题修复补丁 ===== */
+
+            /* 1. 运行周期复选框：允许换行，防止溢出 */
+            .form-group div[style*="display:flex"][style*="gap:8px"] {
+                flex-wrap: wrap !important;
+                gap: 12px 16px !important; /* 增加移动端点击间距 */
+            }
+
+            /* 2. 系统日志面板：自动刷新区域适配 */
+            #tab-pane-logs .panel-header > div[style*="display:flex"] {
+                flex-wrap: wrap;
+                gap: 6px !important;
+            }
+
+            #tab-pane-logs .panel-header .btn {
+                flex: 1 1 auto;
+            }
+
+            /* 自动刷新开关的容器：优化移动端显示 */
+            #tab-pane-logs .panel-header div[style*="border-radius:20px"] {
+                white-space: nowrap !important;
+                flex: 1 1 auto;
+                justify-content: center;
+                min-height: 40px;
+                padding: 4px 16px !important;
+            }
+
+            /* 3. 路线文件名：修复文件名和大小的显示 */
+            .child-row td[data-label="路线文件"] {
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: flex-start !important;
+                white-space: normal !important;
+                word-break: break-all !important;
+                text-align: left !important;
+                padding: 10px 14px !important;
+            }
+            
+            /* 针对文件名内部的 span (大小信息) 处理 */
+            .child-row td[data-label="路线文件"] span {
+                display: inline-block !important; /* 不再强制换行，除非太长 */
+                font-size: 11px;
+                opacity: 0.6;
+                margin-top: 2px;
+            }
+
+            /* 4. 路线预览模态框：全屏适配 + 关闭按钮可见性 */
+            #mapPreviewModal .modal-box {
+                width: 100vw !important;
+                max-width: 100vw !important;
+                height: 100vh !important;
+                max-height: 100vh !important;
+                border-radius: 0 !important;
+                padding: 10px !important;
+                margin: 0 !important;
+                overflow: hidden !important;
+                display: flex !important;
+                flex-direction: column !important;
+            }
+
+            #mapPreviewModal .modal-box > div:first-child {
+                display: flex !important;
+                width: 100% !important;
+                justify-content: space-between !important;
+                align-items: center !important;
+                flex-shrink: 0 !important;
+                padding-bottom: 8px;
+            }
+
+            #mapPreviewTitle {
+                flex: 1 !important;
+                max-width: calc(100% - 60px) !important;
+                white-space: nowrap !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                margin: 0 !important;
+                font-size: 16px !important;
+            }
+
+            /* 5. 运行日志模态框：标题和按钮纵向排列 */
+            #localHistoryModal .modal-box > div:first-child {
+                flex-direction: column;
+                align-items: flex-start !important;
+                gap: 10px;
+            }
+
+            #localHistoryModal .modal-box > div:first-child > div {
+                width: 100%;
+                display: flex !important;
+            }
+
+            #localHistoryModal .modal-box > div:first-child > div .btn {
+                flex: 1;
+                white-space: nowrap !important;
+                padding: 6px 10px !important;
+                font-size: 12px !important;
+            }
+
+            /* 补丁：空日志状态居中 */
+            #localHistoryTableBody tr td[colspan] {
+                display: block !important;
+                width: 100% !important;
+                text-align: center !important;
+                padding: 50px 10px !important;
+                border: none !important;
+                background: transparent !important;
+            }
+            
+            #localHistoryTableBody tr td[colspan]::before {
+                display: none !important;
+            }
+
+            #localHistoryTableBody .empty-state {
+                text-align: center !important;
+                width: 100% !important;
+                display: block !important;
+                color: var(--text-muted);
+            }
+
+            /* --- 补丁：隐藏主菜单冗余列 (仅针对父行) --- */
+            .group-row td[data-label="上次状态"], 
+            .group-row td[data-label="结束时间"],
+            .group-row td[data-label="耗时"],
+            .group-row td[data-label="配速"] {
+                display: none !important;
+            }
+
+            /* --- 补丁：云端记录模态框 (回归表格 + 全屏) --- */
+            
+            #historyModal .modal-box {
+                width: 100vw !important;
+                max-width: 100vw !important;
+                height: 100dvh !important;
+                max-height: 100dvh !important;
+                margin: 0 !important;
+                border-radius: 0 !important;
+                padding: 10px 6px !important; /* 更小的 padding */
+                display: flex !important;
+                flex-direction: column !important;
+                overflow: hidden !important;
+            }
+
+
+            /* 2. 还原緊凑表格模式 + 滑动修复 */
+            #historyTableContainer {
+                flex: 1 !important;
+                overflow-y: auto !important; /* 直接在此处开启滚动 */
+                overflow-x: hidden !important;
+                -webkit-overflow-scrolling: touch !important;
+                display: block !important;
+                margin-top: 6px !important;
+                padding-bottom: 15px !important;
+            }
+
+            #historyTableContainer .table-responsive {
+                overflow: visible !important; /* 禁用嵌套滚动 */
+                height: auto !important;
+            }
+
+            #historyTable {
+                display: table !important;
+                width: 100% !important;
+                table-layout: fixed !important; /* 强制等分或按比例，防止溢出 */
+                border-collapse: collapse !important;
+                border: none !important;
+            }
+
+            #historyTable thead {
+                display: table-header-group !important;
+                background: rgba(255,255,255,0.05);
+            }
+
+            #historyTable tr {
+                display: table-row !important;
+                border-bottom: 1px solid rgba(255,255,255,0.05) !important;
+                transition: background 0.2s;
+            }
+
+            #historyTable tr:active {
+                background: rgba(255,255,255,0.1) !important;
+            }
+
+            #historyTable td, #historyTable th {
+                display: table-cell !important;
+                padding: 10px 2px !important;
+                text-align: center !important;
+                font-size: 10.5px !important; /* 极致字号以适配 5 列 */
+                white-space: normal !important; /* 允许换行 */
+                word-break: break-all !important;
+                vertical-align: middle !important;
+                border: none !important;
+                color: var(--text-main);
+            }
+
+            #historyTable th {
+                color: var(--text-secondary);
+                font-weight: 500;
+                padding: 8px 2px !important;
+            }
+
+            /* 针对各列宽度的微调，加入第6列 */
+            #historyTable th:nth-child(1), #historyTable td:nth-child(1) { width: 22%; } /* 时间 */
+            #historyTable th:nth-child(2), #historyTable td:nth-child(2) { width: 14%; } /* 状态 */
+            #historyTable th:nth-child(3), #historyTable td:nth-child(3) { width: 16%; } /* 耗时 */
+            #historyTable th:nth-child(4), #historyTable td:nth-child(4) { width: 14%; } /* 配速 */
+            #historyTable th:nth-child(5), #historyTable td:nth-child(5) { width: 16%; } /* 步频 */
+            #historyTable th:nth-child(6), #historyTable td:nth-child(6) { width: 18%; } /* 里程 */
+
+            #historyTable td::before {
+                display: none !important;
+            }
+
+            /* 针对移动端预览模态框（mapPreviewModal）的全屏优化 */
+            #mapPreviewModal .modal-box {
+                width: 100vw !important;
+                max-width: 100vw !important;
+                height: 100dvh !important;
+                max-height: 100dvh !important;
+                margin: 0 !important;
+                border-radius: 0 !important;
+                padding: 12px !important;
+            }
+
+            /* --- 全局防溢出补丁 --- */
+            html, body {
+                max-width: 100vw !important;
+                overflow-x: hidden !important;
+                position: relative;
+            }
+        }
+
+        #historyTable th, #historyTable td {
+            padding: 4px 6px !important; /* 桌端极致密度状况+3 */
+            font-size: 13px !important;
+            border-bottom: 1px solid rgba(255,255,255,0.05) !important;
+        }
+        #historyTable {
+            border-spacing: 0 !important;
+            border-collapse: collapse !important;
+            width: 100% !important;
+        }
+        #historyTable tr:hover {
+            background: rgba(255,255,255,0.04) !important;
+        }
+        
+        /* 移动端特殊列宽优化预防换行状况+3 */

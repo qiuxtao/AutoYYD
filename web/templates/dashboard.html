@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>云运动控制台</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <!-- Leaflet JS for Route Map Preview -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+</head>
+
+<body>
+    {% include "dashboard/_ambient.html" %}
+
+    <div class="container">
+        {% include "dashboard/_header_nav.html" %}
+        {% include "dashboard/panes/accounts.html" %}
+        {% include "dashboard/panes/schedules.html" %}
+        {% include "dashboard/panes/routes.html" %}
+        {% include "dashboard/panes/logs.html" %}
+        {% include "dashboard/panes/push.html" %}
+        {% include "dashboard/panes/settings.html" %}
+    </div>
+
+    {% include "dashboard/modals/local_history.html" %}
+    {% include "dashboard/modals/cloud_history.html" %}
+    {% include "dashboard/modals/user_forms.html" %}
+    {% include "dashboard/modals/schedule_forms.html" %}
+    {% include "dashboard/modals/save_route.html" %}
+    {% include "dashboard/modals/feedback.html" %}
+    {% include "dashboard/modals/push_group.html" %}
+    {% include "dashboard/_toast.html" %}
+
+    <script src="/static/js/dashboard/ui.js"></script>
+    <script src="/static/js/dashboard/history.js"></script>
+    <script src="/static/js/dashboard/logs.js"></script>
+    <script src="/static/js/dashboard/tabs.js"></script>
+    <script src="/static/js/dashboard/routes.js"></script>
+    <script src="/static/js/dashboard/schedules.js"></script>
+    <script src="/static/js/dashboard/modern-select.js"></script>
+    <script src="/static/js/dashboard/route-actions.js"></script>
+    <script src="/static/js/dashboard/history-details.js"></script>
+    <script src="/static/js/dashboard/map-preview.js"></script>
+    <script src="/static/js/dashboard/push-groups.js"></script>
+    <script src="/static/js/dashboard/users.js"></script>
+    <script src="/static/js/dashboard/settings.js"></script>
+    <script src="/static/js/dashboard/init.js"></script>
+</body>
+
+</html>
