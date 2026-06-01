@@ -27,6 +27,11 @@ async def add_user(
         from fastapi.responses import JSONResponse
         return JSONResponse({"success": False, "message": "请先选择学校！"})
     
+    existing_user = db.query(models.User).filter(models.User.username == username).first()
+    if existing_user:
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"success": False, "message": f"系统用户名 '{username}' 已被占用，请更换！"})
+    
     school_name = "未知学校"
     school_host = ""
     await schools.load_schools_cache(db)
@@ -74,6 +79,12 @@ async def edit_user(
         if not school_id:
             from fastapi.responses import JSONResponse
             return JSONResponse({"success": False, "message": "请选择学校！"})
+
+        if username != user.username:
+            existing_user = db.query(models.User).filter(models.User.username == username).first()
+            if existing_user:
+                from fastapi.responses import JSONResponse
+                return JSONResponse({"success": False, "message": f"系统用户名 '{username}' 已被占用，请更换！"})
 
         school_name = "未知学校"
         school_host = ""
