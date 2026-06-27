@@ -85,6 +85,9 @@ class Schedule(Base):
     # 防止规律性风控的随机延迟执行范围 (分钟)
     random_delay_minutes = Column(Integer, default=0)
     
+    # 限制的目标运行次数 (0 表示无限制)
+    target_run_count = Column(Integer, default=0)
+    
     # 最新一次执行状态记录
     last_run_status = Column(String, default="未运行")
     last_run_time = Column(DateTime, nullable=True)

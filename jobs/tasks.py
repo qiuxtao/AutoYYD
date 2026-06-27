@@ -32,7 +32,7 @@ def _dispatch_notify_failed(chat_id, notify_type, username, error_msg):
 scheduler = AsyncIOScheduler(timezone=pytz.timezone('Asia/Shanghai'))
 
 
-def add_log(user_id: int, status: str, message: str, sched_id: int = None):
+def add_log(user_id: int, status: str, message: str, sched_id: int = None, current_qualified_runs: int = None):
     db = SessionLocal()
     try:
         log = RunLog(user_id=user_id, status=status, message=message)
@@ -42,6 +42,11 @@ def add_log(user_id: int, status: str, message: str, sched_id: int = None):
             if sched:
                 sched.last_run_status = status
                 sched.last_run_time = datetime.datetime.now()
+                if status == "Success" and current_qualified_runs is not None:
+                    if getattr(sched, 'target_run_count', 0) > 0 and current_qualified_runs >= sched.target_run_count:
+                        sched.is_active = False
+                        sched.last_run_status = "Finished (Target Reached)"
+                        logger.info(f"Schedule {sched_id} has reached its target of {sched.target_run_count} runs. Automatically deactivated.")
         db.commit()
     except Exception as e:
         logger.error(f"Failed to add run log: {e}")
@@ -250,7 +255,7 @@ async def run_job_for_user(user_id: int, schedule_id: int):
                 else:
                     stats_msg = f"🗺️ 选用路线: {route_filename}\n📅 开始时间: {start_run_time_str}\n⏳ 结束时间: {end_run_time_str}\n📄 结算数据: {res}"
 
-                add_log(user_id_val, "Success", full_log_msg, sched_id_val)
+                add_log(user_id_val, "Success", full_log_msg, sched_id_val, current_qualified_runs=qualified_runs)
                 if target_qq:
                     _dispatch_notify_success(target_qq, target_notify_type, username_val, mileage, duration, stats_msg)
             else:

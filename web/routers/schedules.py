@@ -15,6 +15,7 @@ async def add_schedule(
     target_time: str = Form(...),
     route_type: str = Form(...),
     random_delay_minutes: int = Form(0),
+    target_run_count: int = Form(0),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
@@ -34,6 +35,7 @@ async def add_schedule(
             route_type=route_type,
             run_days=run_days_str,
             random_delay_minutes=random_delay_minutes,
+            target_run_count=target_run_count,
             last_run_status="Pending",
             is_active=True
         )
@@ -49,6 +51,7 @@ async def edit_schedule_group(
     target_time: str = Form(...),
     route_type: str = Form(...),
     random_delay_minutes: int = Form(0),
+    target_run_count: int = Form(0),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
@@ -69,6 +72,7 @@ async def edit_schedule_group(
             s.route_type = route_type
             s.run_days = run_days_str
             s.random_delay_minutes = random_delay_minutes
+            s.target_run_count = target_run_count
             
     for uid in new_user_ids - existing_user_ids:
         new_sched = models.Schedule(
@@ -79,6 +83,7 @@ async def edit_schedule_group(
             route_type=route_type,
             run_days=run_days_str,
             random_delay_minutes=random_delay_minutes,
+            target_run_count=target_run_count,
             last_run_status="Pending",
             is_active=True
         )
@@ -149,6 +154,7 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
                 "target_time": s.target_time,
                 "route_type": s.route_type,
                 "random_delay_minutes": s.random_delay_minutes,
+                "target_run_count": getattr(s, 'target_run_count', 0),
                 "last_run_status": s.last_run_status,
                 "last_run_time": s.last_run_time.strftime('%Y-%m-%d %H:%M:%S') if s.last_run_time else '-',
                 "group_id": s.group_id,

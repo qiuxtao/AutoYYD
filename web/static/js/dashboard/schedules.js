@@ -28,7 +28,7 @@
             });
         }
         
-        function editGroup(groupId, groupName, time, route, delay, userIdsStr, runDaysStr) {
+        function editGroup(groupId, groupName, time, route, delay, userIdsStr, runDaysStr, targetRunCount) {
             document.getElementById('edit_group_id').value = groupId;
             document.getElementById('edit_group_name').value = groupName !== 'null' && groupName !== 'undefined' ? groupName : '';
             document.getElementById('edit_sched_time').value = time;
@@ -42,6 +42,7 @@
             }
             
             document.getElementById('edit_sched_delay').value = delay;
+            document.getElementById('edit_sched_target_count').value = targetRunCount || 0;
             
             const userIds = JSON.parse(decodeURIComponent(userIdsStr));
             document.querySelectorAll('.edit-group-user-cb').forEach(cb => {
@@ -85,6 +86,7 @@
                                     route_type: s.route_type,
                                     random_delay_minutes: s.random_delay_minutes,
                                     run_days: s.run_days || '1,2,3,4,5,6,7',
+                                    target_run_count: s.target_run_count || 0,
                                     tasks: []
                                 };
                             }
@@ -104,6 +106,7 @@
                             const routeDisplay = isMissing ? `<span style="text-decoration:line-through;">${group.route_type}</span>(丢失)` : `${group.route_type}`;
                             
                             const activeTasksCount = group.tasks.filter(t => t.user_is_active).length;
+                            const targetRunsDisplay = group.target_run_count > 0 ? `<span style="color:#f59e0b; background:rgba(245,158,11,0.05); padding:0 4px; border-radius:4px;"><i class="fas fa-flag" style="margin-right:4px; opacity:0.7;"></i>目标 ${group.target_run_count} 次</span>` : '';
 
                             html += `
                                 <tr class="group-row" style="cursor: pointer; background-color: rgba(255,255,255,0.05);" onclick="toggleGroupRows('${safeGroupId}')">
@@ -119,6 +122,7 @@
                                             <div style="font-size: 12px; margin-left:24px; color:var(--text-muted); display:flex; align-items:center; gap:12px; margin-top:2px;">
                                                 <span style="color:var(--primary); font-weight: 600; background:rgba(59,130,246,0.05); padding:0 4px; border-radius:4px;">${group.target_time}</span>
                                                 <span><i class="far fa-clock" style="margin-right:4px; opacity:0.7;"></i>${group.random_delay_minutes}分钟缓冲</span>
+                                                ${targetRunsDisplay}
                                                 <span style="opacity:0.8;"><i class="fas fa-road" style="margin-right:4px; opacity:0.7;"></i>${routeDisplay}</span>
                                             </div>
                                         </div>
@@ -127,7 +131,7 @@
                                     <td data-label="结束时间" style="vertical-align: middle;">-</td>
                                     <td style="vertical-align: middle;">
                                         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items: center;" onclick="event.stopPropagation();">
-                                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="editGroup('${safeGroupId}', '${safeGroupName}', '${safeTime}', '${safeRouteType}', ${group.random_delay_minutes}, '${userIdsEncoded}', '${safeRunDays}')">编辑组</button>
+                                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="editGroup('${safeGroupId}', '${safeGroupName}', '${safeTime}', '${safeRouteType}', ${group.random_delay_minutes}, '${userIdsEncoded}', '${safeRunDays}', ${group.target_run_count})">编辑组</button>
                                             <form id="delete-group-${safeGroupId}" action="/schedules/delete_group" method="POST" style="margin:0;">
                                                 <input type="hidden" name="group_id" value="${group.group_id}">
                                                 <button type="button" class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="showConfirmModal('确认删除', '确定要彻底删除该任务组吗？此操作不可恢复。', () => document.getElementById('delete-group-${safeGroupId}').submit())">全组删除</button>
