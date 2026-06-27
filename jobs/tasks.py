@@ -32,13 +32,23 @@ def _dispatch_notify_failed(chat_id, notify_type, username, error_msg):
 scheduler = AsyncIOScheduler(timezone=pytz.timezone('Asia/Shanghai'))
 
 
-def add_log(db: Session, user: User, status: str, message: str, sched: Schedule = None):
-    log = RunLog(user_id=user.id, status=status, message=message)
-    db.add(log)
-    if sched:
-        sched.last_run_status = status
-        sched.last_run_time = datetime.datetime.now()
-    db.commit()
+def add_log(user_id: int, status: str, message: str, sched_id: int = None):
+    db = SessionLocal()
+    try:
+        log = RunLog(user_id=user_id, status=status, message=message)
+        db.add(log)
+        if sched_id:
+            sched = db.query(Schedule).filter(Schedule.id == sched_id).first()
+            if sched:
+                sched.last_run_status = status
+                sched.last_run_time = datetime.datetime.now()
+        db.commit()
+    except Exception as e:
+        logger.error(f"Failed to add run log: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
 
 async def run_job_for_user(user_id: int, schedule_id: int):
     db: Session = SessionLocal()
@@ -99,14 +109,30 @@ async def run_job_for_user(user_id: int, schedule_id: int):
         except Exception as e:
             error_msg = f"登录失败: {e}"
             logger.error(error_msg)
-            add_log(db, user, "Failed", error_msg, sched)
+            add_log(user.id, "Failed", error_msg, sched.id)
             if target_qq:
                 _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
             return
 
+        # 缓存关闭 DB 前的所有必要数据，防止 Session 关闭后懒加载报错
+        user_id_val = user.id
+        sched_id_val = sched.id
+        yun_username_val = user.yun_username
+        username_val = user.username
+        device_id_val = user.device_id
+        device_name_val = user.device_name
+        uuid_val = user.uuid
+        yun_token_val = user.yun_token
+        route_type_val = sched.route_type
+
+    finally:
+        db.close()
+
+    # ============ 此时已安全关闭数据库连接，开始长达十几分钟的模拟跑步 ============
+    try:
         # 初始化 Yun Core
         core = YunCore(
-            user.yun_token, user.device_id, user.device_name, user.uuid, "", utc, 
+            yun_token_val, device_id_val, device_name_val, uuid_val, "", utc, 
             school_host, school_id, app_edition, md5key, platform,
             public_key, private_key, cipherkey, cipherkeyencrypted, run_config
         )
@@ -115,41 +141,41 @@ async def run_job_for_user(user_id: int, schedule_id: int):
         if not success:
             error_msg = f"初始化运行参数失败: {msg}"
             logger.error(error_msg)
-            add_log(db, user, "Failed", error_msg, sched)
-            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
+            add_log(user_id_val, "Failed", error_msg, sched_id_val)
+            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
             return
-        logger.info(f"[{user.yun_username}] 获取首页运行信息成功")
+        logger.info(f"[{yun_username_val}] 获取首页运行信息成功")
 
         success, msg = await core.start_run()
         if not success:
             error_msg = f"创建跑步记录失败: {msg}"
             logger.error(error_msg)
-            add_log(db, user, "Failed", error_msg, sched)
-            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
+            add_log(user_id_val, "Failed", error_msg, sched_id_val)
+            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
             return
         start_run_time_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        logger.info(f"[{user.yun_username}] 开始跑步任务成功: {msg}")
+        logger.info(f"[{yun_username_val}] 开始跑步任务成功: {msg}")
 
         # Load Tasks Map
-        path_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "tasks", sched.route_type)
+        path_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "tasks", route_type_val)
         if not os.path.exists(path_dir):
             error_msg = f"找不到打卡路线文件夹: {path_dir}"
             logger.error(error_msg)
-            add_log(db, user, "Failed", error_msg, sched)
-            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
+            add_log(user_id_val, "Failed", error_msg, sched_id_val)
+            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
             return
 
         files = [f for f in os.listdir(path_dir) if f.endswith('.json')]
         if not files:
             error_msg = f"文件夹 {path_dir} 中没有可用路线"
             logger.error(error_msg)
-            add_log(db, user, "Failed", error_msg, sched)
-            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
+            add_log(user_id_val, "Failed", error_msg, sched_id_val)
+            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
             return
 
         route_filename = random.choice(files)
         file = os.path.join(path_dir, route_filename)
-        logger.info(f"[{user.yun_username}] 随机选中路线文件: {route_filename}")
+        logger.info(f"[{yun_username_val}] 随机选中路线文件: {route_filename}")
         with open(file, 'r', encoding='utf-8') as f:
             task_map = json.loads(f.read())
             
@@ -165,7 +191,7 @@ async def run_job_for_user(user_id: int, schedule_id: int):
         total_points = len(task_map['data']['pointsList'])
         sleep_time = task_map['data']['duration'] / total_points * split_count
 
-        logger.info(f"[{user.yun_username}] 开始提交轨迹点... 共计 {total_points} 个点")
+        logger.info(f"[{yun_username_val}] 开始提交轨迹点... 共计 {total_points} 个点")
         
         start_t = time.time()
         for idx, point in enumerate(task_map['data']['pointsList']):
@@ -183,7 +209,7 @@ async def run_job_for_user(user_id: int, schedule_id: int):
             # Checkpoint Progress Logger Without Terminal Clutter
             if (idx + 1) % max(1, total_points // 10) == 0 or (idx + 1) == total_points:
                 pct = int((idx + 1) / total_points * 100)
-                logger.info(f"[{user.yun_username}] 运行进度: {pct}% ({idx+1}/{total_points})")
+                logger.info(f"[{yun_username_val}] 运行进度: {pct}% ({idx+1}/{total_points})")
                 
             if count == split_count or (idx + 1) == total_points:
                 try:
@@ -195,13 +221,13 @@ async def run_job_for_user(user_id: int, schedule_id: int):
                 count = 0
                 points = []
 
-        logger.info(f"[{user.yun_username}] 发送结束信号...")
+        logger.info(f"[{yun_username_val}] 发送结束信号...")
         res = await core.finish_by_points_map(task_map)
         try:
             final_info = json.loads(res)
             if final_info.get("code") == 200:
                 end_run_time_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                logger.info(f"[{user.yun_username}] 结算成功: {res}")
+                logger.info(f"[{yun_username_val}] 结算成功: {res}")
                 mileage = float(task_map['data']['recordMileage'])
                 duration = float(task_map['data']['duration']) / 60.0
                 # 获取该用户跑次统计数据
@@ -216,7 +242,7 @@ async def run_job_for_user(user_id: int, schedule_id: int):
                             total_runs = len(h_data)
                             qualified_runs = sum(1 for r in h_data if str(r.get('qualified', '')) == '1' or r.get('qualified') is True or str(r.get('isQualified', '')) == '1' or r.get('isQualified') is True or str(r.get('qualifiedStatus', '')) in ['1', '合格'])
                 except Exception as e:
-                    logger.warning(f"[{user.yun_username}] Failed to fetch history for notification: {e}")
+                    logger.warning(f"[{yun_username_val}] Failed to fetch history for notification: {e}")
 
                 full_log_msg = f"选用路线: {route_filename}\n开始时间: {start_run_time_str}\n结束时间: {end_run_time_str}\n结算数据: {res}"
                 if total_runs > 0:
@@ -224,16 +250,21 @@ async def run_job_for_user(user_id: int, schedule_id: int):
                 else:
                     stats_msg = f"🗺️ 选用路线: {route_filename}\n📅 开始时间: {start_run_time_str}\n⏳ 结束时间: {end_run_time_str}\n📄 结算数据: {res}"
 
-                add_log(db, user, "Success", full_log_msg, sched)
+                add_log(user_id_val, "Success", full_log_msg, sched_id_val)
                 if target_qq:
-                    _dispatch_notify_success(target_qq, target_notify_type, user.username, mileage, duration, stats_msg)
+                    _dispatch_notify_success(target_qq, target_notify_type, username_val, mileage, duration, stats_msg)
             else:
                 raise Exception(res)
         except Exception as e:
             error_msg = str(e)
-            logger.error(f"[{user.yun_username}] {error_msg}")
-            add_log(db, user, "Failed", error_msg, sched)
-            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
+            logger.error(f"[{yun_username_val}] {error_msg}")
+            add_log(user_id_val, "Failed", error_msg, sched_id_val)
+            if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
+    except Exception as e:
+        error_msg = f"跑步中途异常: {e}"
+        logger.error(f"[{yun_username_val}] {error_msg}")
+        add_log(user_id_val, "Failed", error_msg, sched_id_val)
+        if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
     finally:
         db.close()
 
