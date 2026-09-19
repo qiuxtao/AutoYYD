@@ -285,7 +285,6 @@ def scan_and_run_schedules():
     db: Session = SessionLocal()
     # Find active users with due and active schedules
     due_schedules = db.query(Schedule).join(User).filter(
-        User.is_active == True,
         Schedule.is_active == True,
         Schedule.target_time == current_time_str
     ).all()

@@ -4,7 +4,7 @@
                 <div class="panel-header">
                     <div style="display:flex; align-items:center; gap:12px;">
                         <h2 class="panel-title" style="margin-bottom:0;">任务组管理</h2>
-                        <span class="badge badge-success" style="font-size: 13px;">{{ users|selectattr("is_active", "equalto", True)|list|length }} 个活跃账户</span>
+                        <span class="badge badge-success" style="font-size: 13px;">共 {{ users|length }} 个账户</span>
                     </div>
                     <button class="btn btn-primary" onclick="openModal('scheduleModal')">
                         添加任务组

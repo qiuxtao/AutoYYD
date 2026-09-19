@@ -36,8 +36,6 @@ class User(Base):
     uuid = Column(String)
     sys_edition = Column(String, default="14")
     
-    # 用户状态：是否激活了自动跑步
-    is_active = Column(Boolean, default=True)
     
     # 统一推送源外键关联
     push_group_id = Column(Integer, ForeignKey('push_groups.id'), nullable=True)

@@ -57,7 +57,6 @@ async def add_user(
         device_name="Xiaomi",
         uuid=uuid_str,
         sys_edition="14",
-        is_active=True
     )
     db.add(new_user)
     db.commit()
@@ -112,22 +111,6 @@ async def edit_user(
         db.commit()
     from fastapi.responses import JSONResponse
     return JSONResponse({"success": True})
-
-@router.post("/api/users/{user_id}/toggle_active")
-async def toggle_user_active(
-    user_id: int,
-    db: Session = Depends(get_db),
-    _: bool = Depends(check_admin)
-):
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if not user:
-        from fastapi.responses import JSONResponse
-        return JSONResponse({"success": False, "message": "User not found"})
-    
-    user.is_active = not user.is_active
-    db.commit()
-    from fastapi.responses import JSONResponse
-    return JSONResponse({"success": True, "is_active": user.is_active})
 
 async def _validate_yun_sync(db, yun_username, yun_password, school_id, school_host):
     import time as _time
