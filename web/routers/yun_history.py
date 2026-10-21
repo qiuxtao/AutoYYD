@@ -59,7 +59,7 @@ async def get_user_terms_json(user_id: int, db: Session = Depends(get_db), _: bo
         return JSONResponse({"success": False, "message": f"内部服务器异常: {str(e)}"})
 
 @router.get("/api/users/{user_id}/history_by_term")
-async def get_user_history_by_term_json(user_id: int, term_value: str, token: str, db: Session = Depends(get_db), _: bool = Depends(check_admin)):
+async def get_user_history_by_term_json(user_id: int, term_value: str, token: str, is_current: int = 0, term_name: str = "", db: Session = Depends(get_db), _: bool = Depends(check_admin)):
     import time as _time
     import configparser
     from fastapi.responses import JSONResponse
@@ -92,6 +92,22 @@ async def get_user_history_by_term_json(user_id: int, term_value: str, token: st
         if not success:
             return JSONResponse({"success": False, "message": data})
             
+        if success and isinstance(data, list):
+            # 只有确认为当前在读学期时，才同步更新用户的当前学期跑次统计
+            if is_current == 1:
+                try:
+                    from datetime import datetime as _dt
+                    qualified = sum(1 for r in data if str(r.get('qualified',''))=='1' or r.get('qualified') is True or str(r.get('isQualified',''))=='1' or r.get('isQualified') is True or str(r.get('qualifiedStatus','')) in ['1','合格'])
+                    user.current_qualified_runs = qualified
+                    user.current_total_runs = len(data)
+                    user.current_term_name = term_name or term_value
+                    user.term_runs_updated_at = _dt.now()
+                    user.term_sync_status = "success"
+                    user.term_sync_error = ""
+                    db.commit()
+                except Exception:
+                    pass
+
         return JSONResponse({"success": True, "data": data})
         
     except Exception as e:

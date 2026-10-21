@@ -145,13 +145,112 @@
                 width: 100%;
             }
 
-            /* 折叠组行样式 */
-            .group-row {
-                background: rgba(59, 130, 246, 0.05) !important;
+            /* --- 组选择控制栏与配置摘要卡片移动端适配 --- */
+            .group-control-bar {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: 10px !important;
             }
 
-            .child-row td {
-                padding-left: 14px !important;
+            .group-control-bar > div:first-child {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                width: 100% !important;
+                min-width: 0 !important;
+                gap: 6px !important;
+            }
+
+            .group-control-bar select.form-select {
+                max-width: 100% !important;
+                width: 100% !important;
+                font-size: 16px !important; /* 避免 iOS 聚焦页面放大 */
+                min-height: 42px !important;
+            }
+
+            #routeGroupActionsBar {
+                width: 100% !important;
+                display: flex !important;
+                gap: 8px !important;
+            }
+
+            #routeGroupActionsBar .btn {
+                flex: 1 1 50% !important;
+                min-height: 38px !important;
+                justify-content: center !important;
+            }
+
+            .group-meta-card {
+                padding: 12px !important;
+            }
+
+            .group-meta-card > div {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: 12px !important;
+            }
+
+            .group-meta-card > div > div:first-child {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                gap: 6px !important;
+                font-size: 12px !important;
+            }
+
+            .group-meta-card > div > div:last-child {
+                width: 100% !important;
+                margin-left: 0 !important;
+                display: flex !important;
+                gap: 8px !important;
+            }
+
+            .group-meta-card > div > div:last-child .btn,
+            .group-meta-card > div > div:last-child form {
+                flex: 1 1 50% !important;
+                min-width: 0 !important;
+            }
+
+            .group-meta-card > div > div:last-child form .btn {
+                width: 100% !important;
+                min-height: 38px !important;
+                justify-content: center !important;
+            }
+
+            /* --- 移动端路线文件单元格防截断排版 --- */
+            td[data-label="路线文件"] {
+                flex-direction: column !important;
+                align-items: flex-start !important;
+                gap: 6px !important;
+            }
+
+            td[data-label="路线文件"]::before {
+                margin-bottom: 2px !important;
+            }
+
+            td[data-label="路线文件"] .route-file-item {
+                width: 100% !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                min-width: 0 !important;
+                gap: 8px !important;
+            }
+
+            td[data-label="路线文件"] .route-filename {
+                max-width: calc(100vw - 165px) !important;
+                display: inline-block !important;
+            }
+
+            /* 移动端组选择器全宽适配 */
+            #schedule_group_select_modern,
+            #route_group_select_modern {
+                width: 100% !important;
+                max-width: 100% !important;
+            }
+
+            #exec_modal_history_select_modern {
+                width: 100% !important;
+                max-width: 100% !important;
+                flex: 1 1 100% !important;
             }
 
 

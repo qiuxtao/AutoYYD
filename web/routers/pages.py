@@ -38,6 +38,9 @@ async def logout(request: Request):
     res.delete_cookie("admin_session")
     return res
 
+import time as _time
+_APP_VER = str(int(_time.time()))
+
 @router.get("/", response_class=HTMLResponse)
 async def read_dashboard(request: Request, db: Session = Depends(get_db), _: bool = Depends(check_admin)):
     users = db.query(models.User).all()
@@ -51,7 +54,8 @@ async def read_dashboard(request: Request, db: Session = Depends(get_db), _: boo
         "schedules": schedules,
         "logs": logs,
         "push_groups": push_groups,
-        "config": config
+        "config": config,
+        "app_ver": _APP_VER
     })
 
 @router.get("/settings", response_class=HTMLResponse)

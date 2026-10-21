@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Float
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Float, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declarative_base
 from datetime import datetime
@@ -39,6 +39,14 @@ class User(Base):
     
     # 统一推送源外键关联
     push_group_id = Column(Integer, ForeignKey('push_groups.id'), nullable=True)
+
+    # 学期跑次统计缓存
+    current_qualified_runs = Column(Integer, default=0) # 当前学期有效合格跑次
+    current_total_runs = Column(Integer, default=0)     # 当前学期总跑次
+    current_term_name = Column(String, default="")      # 当前学期名称
+    term_runs_updated_at = Column(DateTime, nullable=True) # 上次同步时间
+    term_sync_status = Column(String, default="success")   # 同步状态: success / failed
+    term_sync_error = Column(String, default="")           # 同步失败具体原因
 
     # 外键关联
     schedules = relationship("Schedule", back_populates="user", cascade="all, delete-orphan")
@@ -91,6 +99,7 @@ class Schedule(Base):
     last_run_time = Column(DateTime, nullable=True)
     
     user = relationship("User", back_populates="schedules")
+    run_logs = relationship("RunLog", back_populates="schedule")
 
 
 class RunLog(Base):
@@ -98,12 +107,20 @@ class RunLog(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey('users.id'))
+    schedule_id = Column(Integer, ForeignKey('schedules.id', ondelete='SET NULL'), nullable=True, index=True)
     
     run_time = Column(DateTime, default=datetime.now)
     status = Column(String) # "Success", "Failed"
     message = Column(String) # 包含距离、配速 或 错误日志详情
     
+    # 结构化运行信息
+    step_logs = Column(Text, nullable=True) # 存储运行过程所有步骤日志 JSON: [{"time": "...", "level": "...", "msg": "..."}]
+    mileage = Column(Float, nullable=True) # 单次实际里程 (km)
+    duration = Column(Float, nullable=True) # 单次实际耗时 (分钟)
+    route_name = Column(String, nullable=True) # 选用路线文件名/名称
+    
     user = relationship("User", back_populates="run_logs")
+    schedule = relationship("Schedule", back_populates="run_logs")
 class SystemConfig(Base):
     __tablename__ = 'system_configs'
     

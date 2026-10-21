@@ -92,8 +92,48 @@
                 const result = await response.json();
 
                 if (result.success && result.data && result.data.length > 0) {
-                    const termData = result.data.map(t => ({ id: t.value, name: t.key }));
+                    const rawTerms = result.data;
                     
+                    // 严格按时间倒序排序学期（最新学期排在最前）
+                    const sortedRawTerms = [...rawTerms].sort((a, b) => {
+                        const getKey = (t) => {
+                            if (t.sjd && t.sjd.includes('-')) {
+                                const start = t.sjd.split('-')[0].trim();
+                                if (start.length >= 8) return start;
+                            }
+                            const keyStr = t.key || t.name || '';
+                            const yearMatch = keyStr.match(/(\d{4})/);
+                            const year = yearMatch ? parseInt(yearMatch[1], 10) : 2000;
+                            const isTerm2 = keyStr.includes('二') || String(t.xq) === '2';
+                            return `${year}_${isTerm2 ? 2 : 1}`;
+                        };
+                        return getKey(b).localeCompare(getKey(a));
+                    });
+
+                    const termData = sortedRawTerms.map(t => ({ id: t.value, name: t.key }));
+                    
+                    // 智能识别当前在读学期（优先根据 sjd 时间区间如 2026.09.01-2027.01.31 匹配当前日期）
+                    const today = new Date();
+                    const pad = (n) => String(n).padStart(2, '0');
+                    const todayStr = `${today.getFullYear()}.${pad(today.getMonth() + 1)}.${pad(today.getDate())}`;
+                    
+                    let currentTerm = sortedRawTerms.find(t => {
+                        if (t.sjd && t.sjd.includes('-')) {
+                            const parts = t.sjd.split('-');
+                            if (parts.length === 2) {
+                                const start = parts[0].trim();
+                                const end = parts[1].trim();
+                                return todayStr >= start && todayStr <= end;
+                            }
+                        }
+                        return false;
+                    });
+                    if (!currentTerm) {
+                        currentTerm = sortedRawTerms[0];
+                    }
+                    window.currentActiveTermValue = currentTerm ? currentTerm.value : termData[0].id;
+                    window.allTermsMap = new Map(sortedRawTerms.map(t => [t.value, t.key]));
+
                     const termContainer = document.getElementById('history_term_modern_container');
                     termContainer.style.display = 'block';
                     
@@ -102,6 +142,7 @@
                         data: termData,
                         originalSelect: document.getElementById('historyTermSelect'),
                         placeholder: '切换学期...',
+                        enableSort: false, // 严格保持排好的时间倒序，禁止拼音字典排序
                         onSelect: () => loadTermHistory(),
                         enableSearch: false,
                         fullScreenMobile: false
@@ -110,16 +151,18 @@
                     if (!termMs) {
                         termMs = new ModernSelect('history_term_modern_container', config);
                     } else {
+                        termMs.enableSort = false;
                         termMs.data = termData;
+                        termMs.selectedValue = window.currentActiveTermValue;
                         termMs.onSelect = config.onSelect;
                         termMs.init();
                     }
                     
                     document.getElementById('current_history_token').value = result.token;
 
-                    // 默认选择第一个 (由于配置了 onSelect，这会自动触发第一学期的 loadTermHistory)
-                    if (termData.length > 0) {
-                        termMs.setValue(termData[0].id);
+                    // 默认选择识别出的当前在读学期 (由于配置了 onSelect，这会自动触发该学期的 loadTermHistory)
+                    if (window.currentActiveTermValue) {
+                        termMs.setValue(window.currentActiveTermValue);
                     }
                 } else {
                     document.getElementById('historyLoading').style.display = 'none';
@@ -204,11 +247,12 @@
                         let html = '';
                         result.data.forEach(log => {
                             let badgeHtml = '';
-                            if (log.status === 'Success') badgeHtml = '<span class="badge badge-success">Success</span>';
-                            else if (log.status === 'Running') badgeHtml = '<span class="badge badge-info">Running</span>';
-                            else if (log.status === 'Pending') badgeHtml = '<span class="badge badge-warning">Pending</span>';
-                            else if (log.status === 'Failed') badgeHtml = '<span class="badge badge-error">Failed</span>';
-                            else badgeHtml = `<span class="badge badge-danger">${log.status}</span>`;
+                            if (log.status === 'Success' || log.status === '已完成') badgeHtml = '<span class="badge badge-success badge-status">已完成</span>';
+                            else if (log.status === 'Running' || log.status === '运行中') badgeHtml = '<span class="badge badge-info badge-status">运行中</span>';
+                            else if (log.status === 'Pending' || log.status === '未运行') badgeHtml = '<span class="badge badge-neutral badge-status">未运行</span>';
+                            else if (log.status === 'Failed' || log.status === '失败') badgeHtml = '<span class="badge badge-error badge-status">失败</span>';
+                            else if (log.status === '已达标' || (log.status && log.status.includes('Target Reached'))) badgeHtml = '<span class="badge badge-warning badge-status">已达标</span>';
+                            else badgeHtml = `<span class="badge badge-neutral badge-status">${escapeHtml(log.status)}</span>`;
 
                             html += `<tr>
                                 <td data-label="记录时间" style="color:var(--text-muted); font-size:13px;">${log.run_time}</td>
@@ -243,8 +287,10 @@
                 const userId = document.getElementById('current_history_user').value;
                 const termVal = document.getElementById('historyTermSelect').value;
                 const token = document.getElementById('current_history_token').value;
+                const isCurrent = (termVal === window.currentActiveTermValue) ? 1 : 0;
+                const termName = (window.allTermsMap && window.allTermsMap.get(termVal)) || '';
 
-                const url = `/api/users/${userId}/history_by_term?term_value=${encodeURIComponent(termVal)}&token=${encodeURIComponent(token)}`;
+                const url = `/api/users/${userId}/history_by_term?term_value=${encodeURIComponent(termVal)}&token=${encodeURIComponent(token)}&is_current=${isCurrent}&term_name=${encodeURIComponent(termName)}`;
                 const response = await fetch(url);
                 const result = await response.json();
 

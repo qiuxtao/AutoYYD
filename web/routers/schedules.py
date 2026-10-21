@@ -1,5 +1,7 @@
+import asyncio
+import json
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from web import models
@@ -92,6 +94,137 @@ async def edit_schedule_group(
     db.commit()
     return RedirectResponse(url="/", status_code=303)
 
+@router.get("/api/schedules/{schedule_id}/logs")
+async def get_schedule_logs(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    _: bool = Depends(check_admin)
+):
+    from jobs.tasks import ACTIVE_RUNNING_TASKS
+    is_running = schedule_id in ACTIVE_RUNNING_TASKS
+    current_run = None
+    if is_running:
+        st = ACTIVE_RUNNING_TASKS[schedule_id]
+        current_run = {
+            "start_time": st.get("start_time", ""),
+            "username": st.get("username", ""),
+            "steps": list(st.get("steps", []))
+        }
+
+    s = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
+    if not s:
+        return JSONResponse({"success": False, "message": "计划不存在"}, status_code=404)
+
+    logs = db.query(models.RunLog).filter(
+        (models.RunLog.schedule_id == schedule_id) | (models.RunLog.user_id == s.user_id)
+    ).order_by(models.RunLog.id.desc()).limit(30).all()
+
+    history = []
+    for l in logs:
+        steps = []
+        if l.step_logs:
+            try:
+                steps = json.loads(l.step_logs)
+            except Exception:
+                steps = []
+        history.append({
+            "id": l.id,
+            "run_time": l.run_time.strftime("%Y-%m-%d %H:%M:%S") if l.run_time else "",
+            "status": l.status,
+            "message": l.message,
+            "mileage": l.mileage,
+            "duration": l.duration,
+            "route_name": l.route_name,
+            "steps": steps
+        })
+
+    res_data = {
+        "schedule_id": schedule_id,
+        "username": s.user.username if s.user else "",
+        "is_running": is_running,
+        "current_run": current_run,
+        "history": history
+    }
+
+    return JSONResponse({
+        "success": True,
+        "code": 200,
+        "data": res_data,
+        "schedule_id": schedule_id,
+        "username": s.user.username if s.user else "",
+        "is_running": is_running,
+        "current_run": current_run,
+        "history": history
+    })
+
+@router.get("/api/runs/execute_stream")
+async def execute_schedule_stream(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    _: bool = Depends(check_admin)
+):
+    """
+    通过 Server-Sent Events (SSE) 实时执行或接入指定调度计划并向前端流式传输执行日志。
+    """
+    from jobs.tasks import ACTIVE_RUNNING_TASKS, run_job_for_user
+
+    s = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
+    if not s:
+        async def err_gen():
+            yield f"data: {json.dumps({'time': '', 'level': 'ERROR', 'msg': '计划任务不存在', 'done': True})}\n\n"
+        return StreamingResponse(err_gen(), media_type="text/event-stream")
+
+    user_id = s.user_id
+    sched_id = s.id
+
+    async def log_stream_generator():
+        queue = asyncio.Queue()
+
+        if sched_id in ACTIVE_RUNNING_TASKS:
+            task_state = ACTIVE_RUNNING_TASKS[sched_id]
+            task_state.setdefault("subscribers", []).append(queue)
+            for step in list(task_state.get("steps", [])):
+                yield f"data: {json.dumps(step)}\n\n"
+        else:
+            async def run_task_wrapper():
+                try:
+                    await run_job_for_user(user_id, sched_id)
+                except Exception as e:
+                    await queue.put({"time": "", "level": "ERROR", "msg": f"任务中途抛出异常: {e}", "done": False})
+                finally:
+                    await queue.put({"done": True})
+
+            asyncio.create_task(run_task_wrapper())
+            await asyncio.sleep(0.05)
+            if sched_id in ACTIVE_RUNNING_TASKS:
+                ACTIVE_RUNNING_TASKS[sched_id].setdefault("subscribers", []).append(queue)
+
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=25.0)
+                    if item.get("done") and not item.get("msg"):
+                        yield f"data: {json.dumps({'time': '', 'level': 'INFO', 'msg': '执行流程已结束', 'done': True})}\n\n"
+                        break
+                    yield f"data: {json.dumps(item)}\n\n"
+                    if item.get("done"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            if sched_id in ACTIVE_RUNNING_TASKS and queue in ACTIVE_RUNNING_TASKS[sched_id].get("subscribers", []):
+                ACTIVE_RUNNING_TASKS[sched_id]["subscribers"].remove(queue)
+
+    return StreamingResponse(
+        log_stream_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
 @router.post("/runs/manual_trigger")
 async def manual_trigger_single(
     schedule_id: int = Form(...),
@@ -139,14 +272,39 @@ async def toggle_schedule_active(schedule_id: int, db: Session = Depends(get_db)
         return JSONResponse({"success": True, "new_state": sched.is_active})
     return JSONResponse({"success": False, "message": "Task not found"})
 
+@router.post("/api/runs/stop")
+async def stop_schedule_run(
+    schedule_id: int = Form(...),
+    db: Session = Depends(get_db),
+    _: bool = Depends(check_admin)
+):
+    """一键停止正在运行的跑步任务"""
+    from jobs.tasks import stop_job_by_schedule_id, ACTIVE_RUNNING_TASKS
+    from fastapi.responses import JSONResponse
+    
+    stopped = stop_job_by_schedule_id(schedule_id)
+    if stopped:
+        return JSONResponse({"success": True, "message": "已向打卡任务发送终止指令，任务即将停止"})
+    else:
+        # 兼容处理数据库中残留的 Running 状态
+        s = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
+        if s and s.last_run_status in ["Running", "运行中"]:
+            s.last_run_status = "失败"
+            db.commit()
+            return JSONResponse({"success": True, "message": "任务已标记为停止"})
+        return JSONResponse({"success": False, "message": "当前没有正在运行的该打卡任务"})
+
 @router.get("/api/schedules")
 async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(check_admin)):
     """获取所有定时任务的 JSON 列表"""
     from fastapi.responses import JSONResponse
+    from jobs.tasks import ACTIVE_RUNNING_TASKS
     try:
         schedules = db.query(models.Schedule).all()
         results = []
         for s in schedules:
+            is_running = s.id in ACTIVE_RUNNING_TASKS
+            last_status = "运行中" if is_running else s.last_run_status
             results.append({
                 "id": s.id,
                 "user_id": s.user_id,
@@ -155,7 +313,13 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
                 "route_type": s.route_type,
                 "random_delay_minutes": s.random_delay_minutes,
                 "target_run_count": getattr(s, 'target_run_count', 0),
-                "last_run_status": s.last_run_status,
+                "current_qualified_runs": getattr(s.user, 'current_qualified_runs', 0) if s.user else 0,
+                "current_total_runs": getattr(s.user, 'current_total_runs', 0) if s.user else 0,
+                "current_term_name": getattr(s.user, 'current_term_name', '') if s.user else '',
+                "term_sync_status": getattr(s.user, 'term_sync_status', 'success') if s.user else 'success',
+                "term_sync_error": getattr(s.user, 'term_sync_error', '') if s.user else '',
+                "is_running": is_running,
+                "last_run_status": last_status,
                 "last_run_time": s.last_run_time.strftime('%Y-%m-%d %H:%M:%S') if s.last_run_time else '-',
                 "group_id": s.group_id,
                 "group_name": getattr(s, 'group_name', '未命名任务组'),
@@ -165,3 +329,129 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
         return JSONResponse({"success": True, "data": results})
     except Exception as e:
         return JSONResponse({"success": False, "message": f"加载任务数据失败: {e}"})
+
+@router.post("/api/schedules/sync_term_progress")
+async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(check_admin)):
+    """后台批量同步所有有效用户的当前学期跑次进度，并记录失败账户详情"""
+    import time
+    from datetime import datetime as _dt
+    from core.auth import AuthManager
+    from core.yun import YunCore
+
+    users = db.query(models.User).all()
+    config = models.get_or_create_system_config(db)
+    if not config:
+        return JSONResponse({"success": False, "message": "系统配置缺失"})
+
+    app_edition = config.yun_app_edition
+    md5key = config.yun_md5key
+    platform_str = config.yun_platform
+    school_login_url = config.yun_school_login_url
+    public_key = config.yun_public_key
+    private_key = config.yun_private_key
+    cipherkey = config.yun_cipherkey
+    cipherkeyencrypted = config.yun_cipherkey_encrypted
+
+    synced_count = 0
+    failed_count = 0
+    failed_details = []
+    synced_details = []
+
+    async def fetch_for_user(u):
+        nonlocal synced_count, failed_count
+        err_msg = ""
+        try:
+            utc = str(int(time.time()))
+            auth = AuthManager(u.device_id, u.device_name, u.sys_edition, app_edition, md5key, platform_str, cipherkey, cipherkeyencrypted)
+            try:
+                lres = await auth.login(u.yun_username, u.yun_password, u.school_id, u.school_host, school_login_url, u.uuid, utc)
+            except Exception as e_login:
+                err_msg = f"登录异常: {e_login}"
+                failed_count += 1
+                u.term_sync_status = "failed"
+                u.term_sync_error = err_msg
+                failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+                return
+
+            if not lres or not lres.get("token"):
+                err_msg = "登录失败: 未能获取到会话 Token (可能是账号或密码错误)"
+                failed_count += 1
+                u.term_sync_status = "failed"
+                u.term_sync_error = err_msg
+                failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+                return
+
+            token = lres["token"]
+            u.yun_token = token
+            core = YunCore(token, u.device_id, u.device_name, u.uuid, "", utc,
+                           u.school_host, u.school_id, app_edition, md5key, platform_str,
+                           public_key, private_key, cipherkey, cipherkeyencrypted, {})
+            try:
+                s, terms = await core.get_terms()
+            except Exception as e_terms:
+                err_msg = f"获取学期列表超时或异常: {e_terms}"
+                failed_count += 1
+                u.term_sync_status = "failed"
+                u.term_sync_error = err_msg
+                failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+                return
+
+            if s and terms:
+                curr_term_obj = YunCore.get_current_term_info(terms)
+                curr_term = curr_term_obj['value']
+                try:
+                    s2, data = await core.get_term_history(curr_term)
+                except Exception as e_hist:
+                    err_msg = f"获取历史跑次超时或异常: {e_hist}"
+                    failed_count += 1
+                    u.term_sync_status = "failed"
+                    u.term_sync_error = err_msg
+                    failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+                    return
+
+                if s2 and isinstance(data, list):
+                    qualified = sum(1 for r in data if str(r.get('qualified',''))=='1' or r.get('qualified') is True or str(r.get('isQualified',''))=='1' or r.get('isQualified') is True or str(r.get('qualifiedStatus','')) in ['1','合格'])
+                    u.current_qualified_runs = qualified
+                    u.current_total_runs = len(data)
+                    u.current_term_name = curr_term_obj.get('key', curr_term)
+                    u.term_runs_updated_at = _dt.now()
+                    u.term_sync_status = "success"
+                    u.term_sync_error = ""
+                    synced_count += 1
+                    synced_details.append({"user_id": u.id, "username": u.username, "qualified": qualified, "total": len(data)})
+                    return
+                else:
+                    err_msg = f"获取记录失败: {data}"
+            else:
+                err_msg = f"获取学期列表失败: {terms}"
+
+            failed_count += 1
+            u.term_sync_status = "failed"
+            u.term_sync_error = err_msg
+            failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+        except Exception as e_all:
+            err_msg = f"网络异常: {e_all}"
+            failed_count += 1
+            u.term_sync_status = "failed"
+            u.term_sync_error = err_msg
+            failed_details.append({"user_id": u.id, "username": u.username, "reason": err_msg})
+
+    # 控制并发量为 5，避免造成风控压力
+    semaphore = asyncio.Semaphore(5)
+    async def sem_fetch(u):
+        async with semaphore:
+            await fetch_for_user(u)
+
+    tasks = [sem_fetch(u) for u in users]
+    if tasks:
+        await asyncio.gather(*tasks)
+    db.commit()
+
+    return JSONResponse({
+        "success": True, 
+        "message": f"学期进度同步完成：成功 {synced_count} 个，失败 {failed_count} 个",
+        "synced_count": synced_count,
+        "failed_count": failed_count,
+        "failed_details": failed_details,
+        "synced_details": synced_details
+    })

@@ -1,22 +1,35 @@
         <!-- Tab: Routes -->
         <div id="tab-pane-routes" class="tab-pane">
             <div class="glass-panel">
-                <div class="panel-header">
-                    <h2 class="panel-title">路线组管理</h2>
+                <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom: 16px;">
+                    <h2 class="panel-title" style="margin-bottom:0;">路线库管理</h2>
                     <button class="btn btn-primary" onclick="createRouteGroup()">
                         添加路线组
                     </button>
                 </div>
+
+                <!-- 路线组选择控制栏 -->
+                <div class="group-control-bar" style="margin-bottom:16px; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                    <div style="flex: 1 1 260px; max-width: 420px; width: 100%;">
+                        <div style="font-size:12px; font-weight:600; color:var(--text-muted); letter-spacing:0.5px; margin-bottom:6px;">切换路线组:</div>
+                        <div id="route_group_select_modern"></div>
+                    </div>
+                    <div id="routeGroupActionsBar" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <!-- JS 动态填入当前组的操作：重命名组、全组删除 -->
+                    </div>
+                </div>
+
+                <!-- 平铺路线表格 -->
                 <div class="table-responsive" id="routesTableContainer">
                     <table style="table-layout: fixed; width: 100%;">
                         <thead>
                             <tr>
-                                <th style="width: 40%">路线文件 / 编组</th>
-                                <th style="width: 8%">耗时</th>
-                                <th style="width: 9%">配速</th>
-                                <th style="width: 9%">步频</th>
-                                <th style="width: 8%">里程</th>
-                                <th style="width: 26%">操作</th>
+                                <th style="width: 35%">路线文件</th>
+                                <th style="width: 12%">耗时</th>
+                                <th style="width: 13%">配速</th>
+                                <th style="width: 12%">步频</th>
+                                <th style="width: 12%">里程</th>
+                                <th style="width: 16%">操作</th>
                             </tr>
                         </thead>
                         <tbody id="routeGroupsTableBody">

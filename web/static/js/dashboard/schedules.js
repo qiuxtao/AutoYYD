@@ -13,19 +13,16 @@
             }
         }
         
-        function toggleGroupRows(groupId) {
-            const rows = document.querySelectorAll('.child-' + groupId);
-            const icon = document.getElementById('icon-' + groupId);
-            let isExpanded = false;
-            rows.forEach(r => {
-                if (r.style.display === 'none') {
-                    r.style.display = 'table-row';
-                    if(icon) icon.className = 'fas fa-chevron-down';
-                } else {
-                    r.style.display = 'none';
-                    if(icon) icon.className = 'fas fa-chevron-right';
-                }
-            });
+        window.allScheduleGroups = {};
+        window.currentSelectedScheduleGroupId = null;
+
+        function formatRunDays(runDaysStr) {
+            if (!runDaysStr || runDaysStr === '1,2,3,4,5,6,7') return '每日执行';
+            const daysMap = { '1': '周一', '2': '周二', '3': '周三', '4': '周四', '5': '周五', '6': '周六', '7': '周日' };
+            const parts = String(runDaysStr).split(',').map(d => d.trim()).filter(Boolean);
+            if (parts.length === 5 && ['1','2','3','4','5'].every(d => parts.includes(d))) return '周一至周五';
+            if (parts.length === 2 && ['6','7'].every(d => parts.includes(d))) return '仅周末';
+            return parts.map(d => daysMap[d] || d).join('、');
         }
         
         function editGroup(groupId, groupName, time, route, delay, userIdsStr, runDaysStr, targetRunCount) {
@@ -64,121 +61,791 @@
          * ModernSelect - 现代感的高性能可搜索选择器
          */
 
+        function updateScheduleGroupSelect(groupKeys, groups, selectedKey) {
+            const container = document.getElementById('schedule_group_select_modern');
+            if (!container) return;
+
+            if (!groupKeys || groupKeys.length === 0) {
+                container.innerHTML = '<div class="select-search-trigger" style="opacity:0.6;"><span class="select-search-value">暂无任务组</span></div>';
+                return;
+            }
+
+            const data = groupKeys.map(key => {
+                const g = groups[key];
+                const activeCount = g.tasks.filter(t => t.is_active).length;
+                const totalCount = g.tasks.length;
+                const gName = g.group_name || '未命名任务组';
+                return {
+                    id: key,
+                    name: `${gName} (${activeCount}/${totalCount}人)`
+                };
+            });
+
+            let ms = typeof ModernSelect !== 'undefined' && ModernSelect.instances ? ModernSelect.instances.get('schedule_group_select_modern') : null;
+            if (!ms) {
+                new ModernSelect('schedule_group_select_modern', {
+                    data: data,
+                    value: selectedKey,
+                    placeholder: '请选择任务组...',
+                    enableSearch: false,
+                    fullScreenMobile: false,
+                    enableSort: false,
+                    onSelect: (id) => {
+                        onScheduleGroupChange(id);
+                    }
+                });
+            } else {
+                ms.data = data;
+                ms.selectedValue = selectedKey;
+                ms.enableSort = false;
+                ms.onSelect = (id) => onScheduleGroupChange(id);
+                ms.init();
+            }
+        }
+
+        function onScheduleGroupChange(groupId) {
+            window.currentSelectedScheduleGroupId = groupId;
+            renderSelectedScheduleGroup(groupId);
+        }
+
+        function renderSelectedScheduleGroup(groupId) {
+            const tbody = document.getElementById('schedulesTableBody');
+            const metaCard = document.getElementById('scheduleGroupMetaCard');
+            if (!tbody) return;
+
+            const group = window.allScheduleGroups ? window.allScheduleGroups[groupId] : null;
+            if (!group) {
+                if (metaCard) metaCard.style.display = 'none';
+                tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">未选择或不存在此任务组</div></td></tr>';
+                return;
+            }
+
+            // 渲染组配置摘要卡片
+            if (metaCard) {
+                const userIdsEncoded = encodeURIComponent(JSON.stringify(group.tasks.map(t => t.user_id)));
+                const safeGroupId = safeJS(group.group_id);
+                const safeGroupName = safeJS(group.group_name);
+                const safeRouteType = safeJS(group.route_type);
+                const safeTime = safeJS(group.target_time);
+                const safeRunDays = safeJS(group.run_days);
+
+                const isMissing = window.availableGroups && !window.availableGroups.includes(group.route_type);
+                const routeDisplay = isMissing ? `<span style="text-decoration:line-through; color:#ef4444;">${escapeHtml(group.route_type)}</span> <span style="color:#ef4444; font-size:11px;">(路线已丢失)</span>` : `${escapeHtml(group.route_type)}`;
+                const targetRunsBadge = group.target_run_count > 0 
+                    ? `<span style="color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.25); padding:2px 8px; border-radius:6px; font-size:12px;"><i class="fas fa-flag" style="margin-right:4px;"></i>目标 ${group.target_run_count} 次</span>` 
+                    : `<span style="color:var(--text-muted); background:rgba(255,255,255,0.05); padding:2px 8px; border-radius:6px; font-size:12px;">不限目标跑次</span>`;
+
+                metaCard.style.display = 'block';
+                metaCard.innerHTML = `
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+                        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px;">
+                            <span style="color:var(--primary); font-weight:700; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.25); padding:2px 8px; border-radius:6px; display:flex; align-items:center; gap:4px;">
+                                <i class="far fa-clock"></i> ${escapeHtml(group.target_time)}
+                            </span>
+                            <span style="color:var(--text-main); background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:6px;">
+                                ${formatRunDays(group.run_days)}
+                            </span>
+                            <span style="color:var(--text-muted); background:rgba(255,255,255,0.04); padding:2px 8px; border-radius:6px;">
+                                随机延时: ${group.random_delay_minutes} 分钟
+                            </span>
+                            <span style="color:var(--text-main); background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:6px; display:flex; align-items:center; gap:4px;">
+                                <i class="fas fa-route" style="opacity:0.8;"></i> ${routeDisplay}
+                            </span>
+                            ${targetRunsBadge}
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; margin-left:auto;">
+                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="editGroup('${safeGroupId}', '${safeGroupName}', '${safeTime}', '${safeRouteType}', ${group.random_delay_minutes}, '${userIdsEncoded}', '${safeRunDays}', ${group.target_run_count})">
+                                编辑组配置
+                            </button>
+                            <form id="delete-group-${safeGroupId}" action="/schedules/delete_group" method="POST" style="margin:0;">
+                                <input type="hidden" name="group_id" value="${group.group_id}">
+                                <button type="button" class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="showConfirmModal('确认删除', '确定要彻底删除【${safeGroupName || '该任务组'}】吗？此操作不可恢复。', () => document.getElementById('delete-group-${safeGroupId}').submit())">
+                                    全组删除
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                `;
+            }
+
+            // 渲染平铺表格
+            if (!group.tasks || group.tasks.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">该任务组尚未关联任何账户</div></td></tr>';
+                return;
+            }
+
+            let html = '';
+            group.tasks.forEach(s => {
+                const status = (s.last_run_status || '未运行').trim();
+                let statusBadge = `<span class="badge badge-neutral badge-status">${escapeHtml(status)}</span>`;
+                if (status === 'Success' || status === 'Completed' || status === '已完成') {
+                    statusBadge = '<span class="badge badge-success badge-status">已完成</span>';
+                } else if (status === 'Failed' || status === '失败') {
+                    statusBadge = '<span class="badge badge-error badge-status">失败</span>';
+                } else if (status === 'Finished (Target Reached)' || status.includes('Target Reached') || status === '已达标') {
+                    statusBadge = '<span class="badge badge-warning badge-status" title="已达到设定目标次数，任务已自动停用">已达标</span>';
+                } else if (status === 'Running' || status === '运行中') {
+                    statusBadge = '<span class="badge badge-info badge-status">运行中</span>';
+                } else if (status === 'Pending' || status === '未运行') {
+                    statusBadge = '<span class="badge badge-neutral badge-status">未运行</span>';
+                }
+                
+                const qualified = s.current_qualified_runs || 0;
+                const target = s.target_run_count || 0;
+                const syncStatus = s.term_sync_status || 'success';
+                const syncError = s.term_sync_error || '';
+                const progStyle = "margin-left: 8px; font-size: 11px; padding: 0 7px; height: 20px; min-width: auto; line-height: 18px; border-radius: 10px;";
+                let termProgressHtml = '';
+
+                if (syncStatus === 'failed') {
+                    termProgressHtml = `<span class="badge badge-error" style="${progStyle}; cursor:pointer;" title="学期进度同步失败: ${escapeHtml(syncError)}">⚠️ 同步失败</span>`;
+                } else if (target > 0) {
+                    if (qualified >= target) {
+                        termProgressHtml = `<span class="badge badge-warning" style="${progStyle}" title="当前学期已合格: ${qualified} 次 / 目标: ${target} 次 (已达标)">🎯 ${qualified}/${target} 次</span>`;
+                    } else {
+                        termProgressHtml = `<span class="badge badge-info" style="${progStyle}" title="当前学期已合格: ${qualified} 次 / 目标: ${target} 次">🏃 ${qualified}/${target} 次</span>`;
+                    }
+                } else {
+                    termProgressHtml = `<span class="badge badge-neutral" style="${progStyle}" title="当前学期累计合格跑次: ${qualified} 次">🏃 ${qualified} 次</span>`;
+                }
+                
+                html += `
+                <tr>
+                    <td data-label="账户" style="vertical-align: middle;">
+                        <div style="display:flex; align-items:center;">
+                            <label class="switch" style="margin-bottom:0;">
+                                <input type="checkbox" ${s.is_active ? 'checked' : ''} onchange="toggleTaskActive(${s.id}, this)">
+                                <span class="slider"></span>
+                            </label>
+                            <span style="margin-left: 10px; font-weight: 500;">${escapeHtml(s.username)}</span>
+                        </div>
+                    </td>
+                    <td data-label="学期进度" style="vertical-align: middle;">
+                        ${termProgressHtml}
+                    </td>
+                    <td data-label="上次状态" style="vertical-align: middle;">${statusBadge}</td>
+                    <td data-label="结束时间" class="log-time" style="vertical-align: middle;">${escapeHtml(s.last_run_time || '-')}</td>
+                    <td data-label="操作" style="vertical-align: middle; white-space: nowrap; min-width: 175px;">
+                        <div class="action-cell" style="display:flex; gap:8px; align-items: center; flex-wrap: nowrap;" onclick="event.stopPropagation();">
+                            ${s.is_running ? `
+                                <button type="button" class="btn btn-danger btn-xs" style="white-space:nowrap; flex-shrink:0;" title="立即终止此正在运行的打卡任务" onclick="stopScheduleFromList(${s.id}, '${safeJS(s.username)}')">停止运行</button>
+                            ` : `
+                                <button type="button" class="btn btn-info btn-xs" style="white-space:nowrap; flex-shrink:0;" title="立即执行并查看实时打卡终端" onclick="runScheduleNow(${s.id}, '${safeJS(s.username)}')">立即执行</button>
+                            `}
+                            <button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap; flex-shrink:0;" title="查看运行日志（运行中将展示实时打卡内容）" onclick="viewScheduleLogs(${s.id}, '${safeJS(s.username)}')">查看日志</button>
+                        </div>
+                    </td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
+        }
+
         async function loadSchedules() {
             const tbody = document.getElementById('schedulesTableBody');
+            const metaCard = document.getElementById('scheduleGroupMetaCard');
             if (!tbody) return;
 
             try {
                 const res = await fetch('/api/schedules');
                 const result = await res.json();
                 if (result.success) {
-                    if (result.data.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state">尚未创建任何调度规则</div></td></tr>';
-                    } else {
-                        const groups = {};
-                        result.data.forEach(s => {
-                            const key = s.group_id || `${s.target_time}-${s.route_type}-${s.random_delay_minutes}`;
-                            if (!groups[key]) {
-                                groups[key] = {
-                                    group_id: s.group_id,
-                                    group_name: s.group_name,
-                                    target_time: s.target_time,
-                                    route_type: s.route_type,
-                                    random_delay_minutes: s.random_delay_minutes,
-                                    run_days: s.run_days || '1,2,3,4,5,6,7',
-                                    target_run_count: s.target_run_count || 0,
-                                    tasks: []
-                                };
-                            }
-                            groups[key].tasks.push(s);
-                        });
-                        
-                        let html = '';
-                        Object.values(groups).forEach(group => {
-                            const userIdsEncoded = encodeURIComponent(JSON.stringify(group.tasks.map(t => t.user_id)));
-                            const safeGroupId = safeJS(group.group_id);
-                            const safeGroupName = safeJS(group.group_name);
-                            const safeRouteType = safeJS(group.route_type);
-                            const safeTime = safeJS(group.target_time);
-                            const safeRunDays = safeJS(group.run_days);
-
-                            const isMissing = window.availableGroups && !window.availableGroups.includes(group.route_type);
-                            const routeDisplay = isMissing ? `<span style="text-decoration:line-through;">${group.route_type}</span>(丢失)` : `${group.route_type}`;
-                            
-                            const activeTasksCount = group.tasks.filter(t => t.user_is_active).length;
-                            const targetRunsDisplay = group.target_run_count > 0 ? `<span style="color:#f59e0b; background:rgba(245,158,11,0.05); padding:0 4px; border-radius:4px;"><i class="fas fa-flag" style="margin-right:4px; opacity:0.7;"></i>目标 ${group.target_run_count} 次</span>` : '';
-
-                            html += `
-                                <tr class="group-row" style="cursor: pointer; background-color: rgba(255,255,255,0.05);" onclick="toggleGroupRows('${safeGroupId}')">
-                                    <td data-label="任务组" style="vertical-align: middle;">
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
-                                            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px;">
-                                                <i class="fas fa-chevron-right" id="icon-${safeGroupId}" style="margin-right: 2px; width: 14px;"></i>
-                                                <span style="font-size: 15px; font-weight: bold; color:var(--text-main);">${group.group_name || '未命名任务组'}</span>
-                                                <span style="background:rgba(59,130,246,0.1); color:var(--primary); padding:1px 10px; border-radius:12px; font-weight:500; font-size:11px; border:1px solid rgba(59,130,246,0.2);">
-                                                    包含 ${activeTasksCount} 个活跃账户
-                                                </span>
-                                            </div>
-                                            <div style="font-size: 12px; margin-left:24px; color:var(--text-muted); display:flex; align-items:center; gap:12px; margin-top:2px;">
-                                                <span style="color:var(--primary); font-weight: 600; background:rgba(59,130,246,0.05); padding:0 4px; border-radius:4px;">${group.target_time}</span>
-                                                <span><i class="far fa-clock" style="margin-right:4px; opacity:0.7;"></i>${group.random_delay_minutes}分钟缓冲</span>
-                                                ${targetRunsDisplay}
-                                                <span style="opacity:0.8;"><i class="fas fa-road" style="margin-right:4px; opacity:0.7;"></i>${routeDisplay}</span>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td data-label="上次状态" style="vertical-align: middle;">-</td>
-                                    <td data-label="结束时间" style="vertical-align: middle;">-</td>
-                                    <td style="vertical-align: middle;">
-                                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items: center;" onclick="event.stopPropagation();">
-                                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="editGroup('${safeGroupId}', '${safeGroupName}', '${safeTime}', '${safeRouteType}', ${group.random_delay_minutes}, '${userIdsEncoded}', '${safeRunDays}', ${group.target_run_count})">编辑组</button>
-                                            <form id="delete-group-${safeGroupId}" action="/schedules/delete_group" method="POST" style="margin:0;">
-                                                <input type="hidden" name="group_id" value="${group.group_id}">
-                                                <button type="button" class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="showConfirmModal('确认删除', '确定要彻底删除该任务组吗？此操作不可恢复。', () => document.getElementById('delete-group-${safeGroupId}').submit())">全组删除</button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>
-                            `;
-                            
-                            group.tasks.forEach(s => {
-                                let statusBadge = `<span class="badge badge-neutral">${s.last_run_status}</span>`;
-                                if (s.last_run_status === 'Success') statusBadge = '<span class="badge badge-success">Completed</span>';
-                                else if (s.last_run_status === 'Failed') statusBadge = '<span class="badge badge-error">Failed</span>';
-                                
-                                html += `
-                                <tr class="child-row child-${safeGroupId}" style="display: none; background-color: rgba(0,0,0,0.2);">
-                                    <td data-label="账户" style="padding-left: 40px; vertical-align: middle;">
-                                        <div style="display:flex; align-items:center;">
-                                            <label class="switch" style="margin-bottom:0;">
-                                                <input type="checkbox" ${s.is_active ? 'checked' : ''} onchange="toggleTaskActive(${s.id}, this)">
-                                                <span class="slider"></span>
-                                            </label>
-                                            <span style="margin-left: 10px; ${!s.user_is_active ? 'color: var(--text-muted); text-decoration: line-through;' : ''}">${s.username}</span>
-                                            ${!s.user_is_active ? '<span style="background:rgba(239,68,68,0.1); color:var(--error); border: 1px solid rgba(239,68,68,0.2); padding: 2px 6px; border-radius: 8px; font-size: 10px; font-weight: 500; margin-left: 8px;">已关闭</span>' : ''}
-                                        </div>
-                                    </td>
-                                    <td data-label="上次状态" style="vertical-align: middle;">${statusBadge}</td>
-                                    <td data-label="结束时间" class="log-time" style="vertical-align: middle;">${s.last_run_time}</td>
-                                    <td style="vertical-align: middle;">
-                                        <div style="display:flex; gap:8px; align-items: center;" onclick="event.stopPropagation();">
-                                            <form action="/runs/manual_trigger" method="POST" style="margin:0;">
-                                                <input type="hidden" name="schedule_id" value="${s.id}">
-                                                <button type="submit" class="btn btn-info btn-xs" title="立即无缓冲排队执行此人">立即执行</button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>`;
-                            });
-                        });
-                        tbody.innerHTML = html;
+                    if (!result.data || result.data.length === 0) {
+                        window.allScheduleGroups = {};
+                        updateScheduleGroupSelect([], {}, null);
+                        if (metaCard) metaCard.style.display = 'none';
+                        tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">尚未创建任何调度任务组，请点击右上角【添加任务组】</div></td></tr>';
+                        return;
                     }
+
+                    const groups = {};
+                    result.data.forEach(s => {
+                        const key = String(s.group_id || `${s.target_time}-${s.route_type}-${s.random_delay_minutes}`);
+                        if (!groups[key]) {
+                            groups[key] = {
+                                group_id: s.group_id,
+                                group_name: s.group_name,
+                                target_time: s.target_time,
+                                route_type: s.route_type,
+                                random_delay_minutes: s.random_delay_minutes,
+                                run_days: s.run_days || '1,2,3,4,5,6,7',
+                                target_run_count: s.target_run_count || 0,
+                                tasks: []
+                            };
+                        }
+                        groups[key].tasks.push(s);
+                    });
+
+                    window.allScheduleGroups = groups;
+                    const groupKeys = Object.keys(groups);
+
+                    // 保持选中态：若之前选中的还在，则保持，否则默认选第1个
+                    if (!window.currentSelectedScheduleGroupId || !groups[window.currentSelectedScheduleGroupId]) {
+                        window.currentSelectedScheduleGroupId = groupKeys[0];
+                    }
+
+                    updateScheduleGroupSelect(groupKeys, groups, window.currentSelectedScheduleGroupId);
+                    renderSelectedScheduleGroup(window.currentSelectedScheduleGroupId);
                 } else {
-                    tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state" style="color:var(--danger)">加载失败: ${result.message}</div></td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state" style="color:var(--danger)">加载失败: ${result.message}</div></td></tr>`;
                 }
             } catch (e) {
                 console.error("加载任务列表失败:", e);
-                tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state" style="color:var(--danger)">网络异常: ${e}</div></td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state" style="color:var(--danger)">网络异常: ${e}</div></td></tr>`;
             }
         }
 
+        function updateModalStatus(type, text) {
+            const statusBadge = document.getElementById("execModalStatusBadge");
+            const statusText = document.getElementById("execModalStatusText");
+            const stopBtn = document.getElementById("execModalStopBtn");
+
+            if (type === 'running') {
+                if (statusBadge) statusBadge.style.display = "none";
+                if (stopBtn) {
+                    stopBtn.style.display = "inline-flex";
+                    stopBtn.disabled = false;
+                    stopBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg><span>停止运行</span>`;
+                }
+            } else {
+                if (stopBtn) stopBtn.style.display = "none";
+                if (statusBadge) {
+                    statusBadge.style.display = "inline-flex";
+                    if (statusText) statusText.innerText = text || "";
+                    if (type === 'success') {
+                        statusBadge.style.background = "rgba(74, 222, 128, 0.15)";
+                        statusBadge.style.color = "#4ade80";
+                        statusBadge.style.borderColor = "rgba(74, 222, 128, 0.3)";
+                    } else if (type === 'failed' || type === 'error') {
+                        statusBadge.style.background = "rgba(239, 68, 68, 0.15)";
+                        statusBadge.style.color = "#f87171";
+                        statusBadge.style.borderColor = "rgba(239, 68, 68, 0.3)";
+                    } else {
+                        statusBadge.style.background = "rgba(148, 163, 184, 0.15)";
+                        statusBadge.style.color = "#94a3b8";
+                        statusBadge.style.borderColor = "rgba(148, 163, 184, 0.3)";
+                    }
+                }
+            }
+        }
+
+        async function stopCurrentRunningTask() {
+            const inputEl = document.getElementById("current_exec_schedule_id");
+            const scheduleId = (window.currentExecModalState && window.currentExecModalState.scheduleId) 
+                || window.currentExecScheduleId 
+                || (inputEl ? inputEl.value : null);
+
+            const username = (window.currentExecModalState && window.currentExecModalState.username) 
+                || window.currentExecUsername 
+                || "该账户";
+
+            if (!scheduleId) {
+                showToast("未检测到当前选中的打卡任务", "warning");
+                return;
+            }
+
+            showConfirmModal('停止打卡任务', `确定要立即终止【${username}】正在进行的打卡任务吗？`, async () => {
+                const stopBtn = document.getElementById("execModalStopBtn");
+                if (stopBtn) {
+                    stopBtn.disabled = true;
+                    stopBtn.innerText = "正在停止...";
+                }
+
+                try {
+                    const formData = new FormData();
+                    formData.append("schedule_id", scheduleId);
+                    const resp = await fetch("/api/runs/stop", {
+                        method: "POST",
+                        body: formData
+                    });
+                    const res = await resp.json();
+                    if (res.success) {
+                        showToast(res.message, "warning");
+                        appendExecModalLog(new Date().toLocaleTimeString(), "WARN", "已发送终止信号，正在中止打卡任务...");
+                        setTimeout(loadSchedules, 1000);
+                    } else {
+                        showToast(res.message || "停止请求失败", "error");
+                        if (stopBtn) {
+                            stopBtn.disabled = false;
+                            stopBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg><span>停止运行</span>`;
+                        }
+                    }
+                } catch (err) {
+                    showToast("网络请求异常: " + err, "error");
+                    if (stopBtn) {
+                        stopBtn.disabled = false;
+                        stopBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg><span>停止运行</span>`;
+                    }
+                }
+            });
+        }
+
+        function stopScheduleFromList(scheduleId, username) {
+            showConfirmModal('停止打卡任务', `确定要立即终止账户【${username}】正在进行的打卡任务吗？`, async () => {
+                try {
+                    const formData = new FormData();
+                    formData.append("schedule_id", scheduleId);
+                    const resp = await fetch("/api/runs/stop", {
+                        method: "POST",
+                        body: formData
+                    });
+                    const res = await resp.json();
+                    if (res.success) {
+                        showToast(res.message, "warning");
+                        setTimeout(loadSchedules, 1000);
+                    } else {
+                        showToast(res.message || "停止失败", "error");
+                    }
+                } catch (err) {
+                    showToast("网络异常: " + err, "error");
+                }
+            });
+        }
+
+        function populateExecModalHistoryOptions(data, selectedValue) {
+            const container = document.getElementById("exec_modal_history_select_modern");
+            if (!container) return;
+
+            const selectData = [];
+            if (data.is_running) {
+                selectData.push({
+                    id: "current",
+                    name: "● 正在运行 (实时日志)"
+                });
+            }
+
+            if (data.history && data.history.length > 0) {
+                data.history.forEach(item => {
+                    const statusLabel = item.status === 'Success' ? '成功' : '失败';
+                    const miStr = item.mileage ? ` (${item.mileage}km)` : '';
+                    selectData.push({
+                        id: String(item.id),
+                        name: `${item.run_time} - ${statusLabel}${miStr}`
+                    });
+                });
+            }
+
+            if (!data.is_running && (!data.history || data.history.length === 0)) {
+                selectData.push({
+                    id: "none",
+                    name: "暂无历史运行记录"
+                });
+            }
+
+            const currentVal = selectedValue ? String(selectedValue) : (selectData.length > 0 ? selectData[0].id : "");
+
+            let ms = typeof ModernSelect !== 'undefined' && ModernSelect.instances ? ModernSelect.instances.get('exec_modal_history_select_modern') : null;
+            if (!ms) {
+                new ModernSelect('exec_modal_history_select_modern', {
+                    data: selectData,
+                    value: currentVal,
+                    placeholder: '选择日志记录...',
+                    enableSearch: false,
+                    fullScreenMobile: false,
+                    enableSort: false,
+                    onSelect: (id) => {
+                        switchExecModalRecord(id);
+                    }
+                });
+            } else {
+                ms.data = selectData;
+                ms.selectedValue = currentVal;
+                ms.enableSort = false;
+                ms.onSelect = (id) => switchExecModalRecord(id);
+                ms.init();
+            }
+        }
+
+        function renderHistoryStepLogs(record) {
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (!logsEl) return;
+            logsEl.innerHTML = "";
+
+            if (!record) {
+                appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "未找到对应的历史记录详情。");
+                updateModalStatus('neutral', '无记录');
+                return;
+            }
+
+            const isSuccess = record.status === 'Success';
+            updateModalStatus(isSuccess ? 'success' : 'failed', isSuccess ? '打卡成功' : '打卡失败');
+
+            appendExecModalLog(record.run_time, "INFO", `=== 运行历史 #${record.id} | 状态: ${isSuccess ? '成功' : '失败'} | 里程: ${record.mileage || 0}km | 耗时: ${record.duration || 0}s | 路线: ${record.route_name || '默认路线'} ===`);
+
+            if (record.step_logs && Array.isArray(record.step_logs) && record.step_logs.length > 0) {
+                record.step_logs.forEach(step => {
+                    appendExecModalLog(step.time, step.level, step.msg);
+                });
+            } else if (record.message) {
+                appendExecModalLog(record.run_time, isSuccess ? "SUCCESS" : "ERROR", record.message);
+            } else {
+                appendExecModalLog(record.run_time, "INFO", "此历史记录无详细步骤数据。");
+            }
+
+            appendExecModalLog(record.run_time, "INFO", "=== 历史日志回溯结束 ===");
+        }
+
+        function switchExecModalRecord(value) {
+            if (!window.currentExecModalState) return;
+
+            if (value === "current") {
+                const logsEl = document.getElementById("execTerminalLogs");
+                if (logsEl) logsEl.innerHTML = "";
+                updateModalStatus('running', '正在执行中...');
+                if (window.currentExecModalState.currentRun && window.currentExecModalState.currentRun.steps) {
+                    window.currentExecModalState.currentRun.steps.forEach(s => appendExecModalLog(s.time, s.level, s.msg));
+                }
+                if (!window.currentExecModalEventSource) {
+                    connectScheduleStream(window.currentExecModalState.scheduleId);
+                }
+                return;
+            }
+
+            if (value === "none") {
+                return;
+            }
+
+            // 查看历史某条记录
+            if (window.currentExecModalEventSource) {
+                window.currentExecModalEventSource.close();
+                window.currentExecModalEventSource = null;
+            }
+
+            const historyList = window.currentExecModalState.history || [];
+            const record = historyList.find(h => String(h.id) === String(value));
+            if (record) {
+                renderHistoryStepLogs(record);
+            }
+        }
+
+        function connectScheduleStream(scheduleId) {
+            if (window.currentExecModalEventSource) {
+                window.currentExecModalEventSource.close();
+                window.currentExecModalEventSource = null;
+            }
+
+            const evtSource = new EventSource(`/api/runs/execute_stream?schedule_id=${scheduleId}`);
+            window.currentExecModalEventSource = evtSource;
+
+            evtSource.onmessage = function(event) {
+                if (!event.data) return;
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.msg) {
+                        appendExecModalLog(data.time, data.level, data.msg);
+                    }
+                    if (data.done) {
+                        evtSource.close();
+                        window.currentExecModalEventSource = null;
+                        if (data.level === "ERROR" || (data.msg && data.msg.includes("失败"))) {
+                            updateModalStatus('failed', '执行失败');
+                        } else {
+                            updateModalStatus('success', '已完成');
+                        }
+                        loadSchedules();
+                    }
+                } catch (e) {
+                    console.error("解析SSE日志异常:", e);
+                }
+            };
+
+            evtSource.onerror = function(err) {
+                console.warn("SSE连接断开:", err);
+                if (window.currentExecModalEventSource) {
+                    evtSource.close();
+                    window.currentExecModalEventSource = null;
+                }
+                const statusText = document.getElementById("execModalStatusText");
+                if (statusText && (statusText.innerText === "正在执行中..." || statusText.innerText.includes("连接"))) {
+                    updateModalStatus('neutral', '连接已结束 (后台运行中)');
+                    appendExecModalLog(new Date().toLocaleTimeString(), "WARN", "实时日志连接已断开，打卡任务仍在后台安全执行中。");
+                }
+                loadSchedules();
+            };
+        }
+
+        function openExecutionModalHelper(username, scheduleId) {
+            window.currentExecScheduleId = scheduleId;
+            window.currentExecUsername = username;
+            window.currentExecModalState = {
+                scheduleId: scheduleId,
+                username: username,
+                isRunning: false,
+                history: [],
+                currentRun: null
+            };
+
+            const inputEl = document.getElementById("current_exec_schedule_id");
+            if (inputEl) inputEl.value = scheduleId;
+
+            const userBadge = document.getElementById("execModalUserBadge");
+            if (userBadge) userBadge.innerText = username || `计划 #${scheduleId}`;
+            if (typeof openModal === "function") {
+                openModal('executionModal');
+            } else {
+                const modal = document.getElementById("executionModal");
+                if (modal) modal.classList.add('active');
+            }
+        }
+
+        function runScheduleNow(scheduleId, username) {
+            openExecutionModalHelper(username, scheduleId);
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (logsEl) logsEl.innerHTML = "";
+            updateModalStatus('running', '正在执行中...');
+
+            populateExecModalHistoryOptions({ is_running: true, history: [] }, 'current');
+
+            appendExecModalLog(new Date().toLocaleTimeString(), "INFO", `初始化实时连接，开始调度任务 #${scheduleId}...`);
+
+            // 异步获取历史记录用于填充选择器
+            fetch(`/api/schedules/${scheduleId}/logs`)
+                .then(r => r.json())
+                .then(res => {
+                    const data = res.data || res;
+                    if ((res.code === 200) || res.success) {
+                        window.currentExecModalState = {
+                            scheduleId: scheduleId,
+                            username: username,
+                            isRunning: true,
+                            history: data.history || [],
+                            currentRun: data.current_run
+                        };
+                        populateExecModalHistoryOptions({ is_running: true, history: data.history }, 'current');
+                    }
+                })
+                .catch(err => console.warn("获取任务历史失败:", err));
+
+            connectScheduleStream(scheduleId);
+        }
+
+        async function viewScheduleLogs(scheduleId, username) {
+            openExecutionModalHelper(username, scheduleId);
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (logsEl) logsEl.innerHTML = "";
+            updateModalStatus('neutral', '正在获取运行记录...');
+
+            const selectContainer = document.getElementById("exec_modal_history_select_modern");
+            if (selectContainer) {
+                selectContainer.innerHTML = `<div class="select-search-trigger" style="opacity:0.6;"><span class="select-search-value">加载中...</span></div>`;
+            }
+
+            try {
+                const resp = await fetch(`/api/schedules/${scheduleId}/logs`);
+                const res = await resp.json();
+                const data = res.data || res;
+                const isSuccess = (res.code === 200) || res.success;
+
+                if (isSuccess && data) {
+                    window.currentExecModalState = {
+                        scheduleId: scheduleId,
+                        username: username,
+                        isRunning: Boolean(data.is_running),
+                        history: data.history || [],
+                        currentRun: data.current_run
+                    };
+
+                    if (data.is_running) {
+                        populateExecModalHistoryOptions(data, 'current');
+                        updateModalStatus('running', '正在执行中...');
+                        if (data.current_run && data.current_run.steps && data.current_run.steps.length > 0) {
+                            data.current_run.steps.forEach(s => appendExecModalLog(s.time, s.level, s.msg));
+                        } else {
+                            appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "已接入正在运行的任务，正在监听实时进度打点...");
+                        }
+                        connectScheduleStream(scheduleId);
+                    } else if (data.history && data.history.length > 0) {
+                        const latest = data.history[0];
+                        populateExecModalHistoryOptions(data, latest.id);
+                        renderHistoryStepLogs(latest);
+                    } else {
+                        populateExecModalHistoryOptions(data, 'none');
+                        updateModalStatus('neutral', '暂无记录');
+                        appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "该任务暂无历史运行记录。您可以点击列表上的【立即执行】启动打卡。");
+                    }
+                } else {
+                    updateModalStatus('failed', '加载失败');
+                    appendExecModalLog(new Date().toLocaleTimeString(), "ERROR", `获取记录失败: ${res.message || '未知错误'}`);
+                }
+            } catch (err) {
+                console.error("加载运行日志出错:", err);
+                updateModalStatus('failed', '网络异常');
+                appendExecModalLog(new Date().toLocaleTimeString(), "ERROR", `网络请求异常: ${err}`);
+            }
+        }
+
+        function appendExecModalLog(timeStr, level, msg) {
+            const logsEl = document.getElementById("execTerminalLogs");
+            const container = document.getElementById("execTerminalContainer");
+            if (!logsEl || !container) return;
+
+            const row = document.createElement("div");
+            row.style.display = "flex";
+            row.style.alignItems = "baseline";
+            row.style.gap = "10px";
+            row.style.marginBottom = "4px";
+            row.style.wordBreak = "break-all";
+
+            const t = timeStr || new Date().toLocaleTimeString();
+            let levelHtml = "";
+            let msgColor = "#cbd5e1";
+
+            switch ((level || "INFO").toUpperCase()) {
+                case "SUCCESS":
+                    levelHtml = `<span style="color:#4ade80; font-weight:600; min-width:68px; flex-shrink:0;">[SUCCESS]</span>`;
+                    msgColor = "#86efac";
+                    break;
+                case "ERROR":
+                    levelHtml = `<span style="color:#f87171; font-weight:600; min-width:68px; flex-shrink:0;">[ERROR]</span>`;
+                    msgColor = "#fca5a5";
+                    break;
+                case "WARNING":
+                case "WARN":
+                    levelHtml = `<span style="color:#fbbf24; font-weight:600; min-width:68px; flex-shrink:0;">[WARN]</span>`;
+                    msgColor = "#fde68a";
+                    break;
+                default:
+                    levelHtml = `<span style="color:#38bdf8; font-weight:600; min-width:68px; flex-shrink:0;">[INFO]</span>`;
+                    msgColor = "#cbd5e1";
+                    break;
+            }
+
+            row.innerHTML = `
+                <span style="color:#64748b; font-size:12px; min-width:66px; user-select:none; flex-shrink:0;">${t}</span>
+                ${levelHtml}
+                <span style="color:${msgColor}; flex:1;">${escapeHtml(msg)}</span>
+            `;
+
+            logsEl.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function copyExecLogs() {
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (!logsEl) return;
+            const text = logsEl.innerText.trim();
+            if (!text) {
+                if (typeof showToast === "function") showToast("当前没有可复制的日志", "warning");
+                else alert("当前没有可复制的日志");
+                return;
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => {
+                    if (typeof showToast === "function") showToast("日志已成功复制到剪贴板！", "success");
+                    else alert("日志已成功复制到剪贴板！");
+                }).catch(() => {
+                    fallbackCopy(text);
+                });
+            } else {
+                fallbackCopy(text);
+            }
+        }
+
+        function fallbackCopy(text) {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try {
+                document.execCommand("copy");
+                if (typeof showToast === "function") showToast("日志已成功复制到剪贴板！", "success");
+                else alert("日志已成功复制到剪贴板！");
+            } catch (e) {
+                if (typeof showToast === "function") showToast("复制失败，请手动选中文本复制", "error");
+                else alert("复制失败，请手动选中文本复制");
+            }
+            document.body.removeChild(ta);
+        }
+
+        function clearExecLogs() {
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (logsEl) logsEl.innerHTML = "";
+            if (typeof showToast === "function") showToast("终端日志已清屏", "info");
+        }
+
+        function closeExecModal() {
+            if (typeof closeModal === "function") {
+                closeModal('executionModal');
+            } else {
+                const modal = document.getElementById("executionModal");
+                if (modal) modal.classList.remove('active');
+                if (typeof unlockBodyScroll === "function") unlockBodyScroll();
+            }
+            if (window.currentExecModalEventSource) {
+                window.currentExecModalEventSource.close();
+                window.currentExecModalEventSource = null;
+            }
+            loadSchedules();
+        }
+
+        async function syncAllTermProgress() {
+            const btn = document.getElementById("btnSyncTermProgress");
+            const originHtml = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = `<span style="width:12px;height:12px;display:inline-block;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:pulse 1s infinite;margin-right:4px;"></span><span>正在同步...</span>`;
+            }
+            try {
+                if (typeof showToast === "function") showToast("正在向云运动同步所有账户学期进度，请稍候...", "info");
+                const resp = await fetch("/api/schedules/sync_term_progress", { method: "POST" });
+                const res = await resp.json();
+                if (res.success) {
+                    loadSchedules();
+                    showSyncResultModal(res);
+                } else {
+                    if (typeof showToast === "function") showToast("同步失败: " + res.message, "error");
+                    else alert("同步失败: " + res.message);
+                }
+            } catch (err) {
+                console.error("同步学期进度异常:", err);
+                if (typeof showToast === "function") showToast("网络异常: " + err, "error");
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = originHtml;
+                }
+            }
+        }
+
+        function showSyncResultModal(data) {
+            const successBadge = document.getElementById('syncResSuccessBadge');
+            const failedBadge = document.getElementById('syncResFailedBadge');
+            const failedContainer = document.getElementById('syncResFailedContainer');
+            const failedList = document.getElementById('syncResFailedList');
+            const allSuccessTip = document.getElementById('syncResAllSuccessTip');
+
+            if (successBadge) successBadge.innerText = `成功 ${data.synced_count || 0} 人`;
+            if (failedBadge) failedBadge.innerText = `失败 ${data.failed_count || 0} 人`;
+
+            if (data.failed_count > 0 && data.failed_details && data.failed_details.length > 0) {
+                if (allSuccessTip) allSuccessTip.style.display = 'none';
+                if (failedContainer) failedContainer.style.display = 'block';
+                if (failedList) {
+                    failedList.innerHTML = data.failed_details.map(item => `
+                        <div style="padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;">
+                            <span style="font-weight: 600; color: #fff; min-width: 70px; flex-shrink: 0;">${escapeHtml(item.username)}</span>
+                            <span style="color: #fca5a5; flex: 1; text-align: right; word-break: break-all;">${escapeHtml(item.reason)}</span>
+                        </div>
+                    `).join('');
+                }
+                if (typeof showToast === "function") showToast(`同步完成：${data.synced_count} 人成功，${data.failed_count} 人失败`, "warning");
+            } else {
+                if (failedContainer) failedContainer.style.display = 'none';
+                if (allSuccessTip) allSuccessTip.style.display = 'block';
+                if (typeof showToast === "function") showToast(data.message || "学期进度全部同步成功！", "success");
+            }
+
+            openModal('syncResultModal');
+        }
+
+        function escapeHtml(text) {
+            if (!text) return "";
+            return String(text)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+        }

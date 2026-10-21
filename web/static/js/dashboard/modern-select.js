@@ -12,6 +12,7 @@
                 this.enableSearch = options.enableSearch !== undefined ? options.enableSearch : true;
                 this.fullScreenMobile = options.fullScreenMobile !== undefined ? options.fullScreenMobile : true;
                 this.desktopModal = options.desktopModal !== undefined ? options.desktopModal : false;
+                this.enableSort = options.enableSort !== undefined ? options.enableSort : true;
 
                 this.onSelect = options.onSelect || (() => {});
                 this.selectedValue = options.value || '';
@@ -51,9 +52,11 @@
             }
 
             init() {
-                // 排序数据
-                const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
-                this.data.sort((a, b) => collator.compare(a.name, b.name));
+                // 排序数据（仅当 enableSort 为 true 时执行排序，并使用拷贝避免副作用）
+                if (this.enableSort) {
+                    const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+                    this.data = [...this.data].sort((a, b) => collator.compare(a.name, b.name));
+                }
                 this.filteredData = [...this.data];
 
                 this.render();

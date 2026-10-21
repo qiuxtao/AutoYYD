@@ -108,6 +108,10 @@
             border-radius: 20px;
             font-size: 12px;
             font-weight: 500;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
         }
 
         .badge-success {
@@ -122,10 +126,35 @@
             border: 1px solid rgba(239, 68, 68, 0.2);
         }
 
+        .badge-warning {
+            background: rgba(245, 158, 11, 0.12);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+
+        .badge-info {
+            background: rgba(56, 189, 248, 0.12);
+            color: #38bdf8;
+            border: 1px solid rgba(56, 189, 248, 0.3);
+        }
+
         .badge-neutral {
             background: rgba(255, 255, 255, 0.05);
             color: #cbd5e1;
             border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .badge-status {
+            min-width: 62px;
+            height: 24px;
+            padding: 0 10px;
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
         }
 
         .action-cell {
@@ -234,5 +263,84 @@
         .form-select:focus {
             border-color: rgba(59, 130, 246, 0.5);
             box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+
+        /* 打卡控制台紧凑型 ModernSelect 日志选择器 */
+        #exec_modal_history_select_modern {
+            width: 270px;
+            min-width: 240px;
+            max-width: 330px;
+        }
+
+        #exec_modal_history_select_modern .select-search-trigger {
+            padding: 4px 12px 4px 10px !important;
+            min-height: 30px !important;
+            height: 30px !important;
+            font-size: 12px !important;
+            border-radius: 6px !important;
+            background: rgba(15, 23, 42, 0.9) !important;
+            border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        }
+
+        #exec_modal_history_select_modern .select-search-value {
+            white-space: nowrap !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            display: block !important;
+            max-width: 100% !important;
+        }
+
+        #exec_modal_history_select_modern .select-search-trigger:after {
+            width: 10px !important;
+            height: 10px !important;
+            margin-left: 6px !important;
+            flex-shrink: 0 !important;
+        }
+
+        #exec_modal_history_select_modern .select-search-dropdown {
+            top: calc(100% + 4px) !important;
+            background: rgba(15, 23, 42, 0.98) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+            border-radius: 8px !important;
+            padding: 4px !important;
+            min-width: 100% !important;
+            width: max-content !important;
+            max-width: 380px !important;
+            z-index: 1300 !important;
+        }
+
+        #exec_modal_history_select_modern .select-search-option {
+            padding: 6px 12px !important;
+            font-size: 12px !important;
+            border-radius: 6px !important;
+            white-space: nowrap !important;
+            word-break: keep-all !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+        }
+
+        #exec_modal_history_select_modern .select-search-option.selected {
+            background: rgba(56, 189, 248, 0.15) !important;
+            color: #38bdf8 !important;
+        }
+
+        /* 系统级全局弹窗（Alert / Confirm / Input / SyncResult）置于所有大型弹窗（如打卡控制台 z-index: 1200）最上层 */
+        #alertModal,
+        #confirmModal,
+        #inputModal,
+        #syncResultModal {
+            z-index: 2000 !important;
+        }
+
+        /* 桌面端操作列按钮永不换行 */
+        @media (min-width: 769px) {
+            .action-cell {
+                flex-wrap: nowrap !important;
+                white-space: nowrap !important;
+            }
+            .action-cell .btn {
+                white-space: nowrap !important;
+                flex-shrink: 0 !important;
+            }
         }
 

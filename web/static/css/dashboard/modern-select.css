@@ -20,6 +20,15 @@
             min-height: 44px;
         }
 
+        .select-search-value {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: block;
+            flex: 1;
+            text-align: left;
+        }
+
         .select-search-trigger:after {
             content: "";
             width: 14px;
@@ -100,6 +109,8 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            white-space: nowrap;
+            word-break: keep-all;
         }
 
         .select-search-option:hover {

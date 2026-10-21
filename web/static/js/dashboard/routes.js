@@ -1,112 +1,150 @@
         // ================= Route Management =================
-        async function loadRouteGroups() {
-            const container = document.getElementById('routesTableContainer');
-            if (!document.getElementById('routeGroupsTableBody')) {
-                container.innerHTML = `
-                    <table style="table-layout: fixed; width: 100%;">
-                        <thead>
-                            <tr>
-                                <th style="width: 40%">路线文件 / 编组</th>
-                                <th style="width: 8%">耗时</th>
-                                <th style="width: 9%">配速</th>
-                                <th style="width: 9%">步频</th>
-                                <th style="width: 8%">里程</th>
-                                <th style="width: 26%">操作</th>
-                            </tr>
-                        </thead>
-                        <tbody id="routeGroupsTableBody">
-                            <tr><td colspan="6"><div class="empty-state">正在加载路线库数据...</div></td></tr>
-                        </tbody>
-                    </table>
+        window.allRouteGroupsData = [];
+        window.currentSelectedRouteGroupName = null;
+
+        function updateRouteGroupSelect(groups, selectedName) {
+            const container = document.getElementById('route_group_select_modern');
+            if (!container) return;
+
+            if (!groups || groups.length === 0) {
+                container.innerHTML = '<div class="select-search-trigger" style="opacity:0.6;"><span class="select-search-value">暂无路线组</span></div>';
+                return;
+            }
+
+            const data = groups.map(g => ({
+                id: g.name,
+                name: `${g.name} (${g.count}条路线)`
+            }));
+
+            let ms = typeof ModernSelect !== 'undefined' && ModernSelect.instances ? ModernSelect.instances.get('route_group_select_modern') : null;
+            if (!ms) {
+                new ModernSelect('route_group_select_modern', {
+                    data: data,
+                    value: selectedName,
+                    placeholder: '请选择路线组...',
+                    enableSearch: false,
+                    fullScreenMobile: false,
+                    enableSort: false,
+                    onSelect: (id) => {
+                        onRouteChangeGroup(id);
+                    }
+                });
+            } else {
+                ms.data = data;
+                ms.selectedValue = selectedName;
+                ms.enableSort = false;
+                ms.onSelect = (id) => onRouteChangeGroup(id);
+                ms.init();
+            }
+        }
+
+        function onRouteChangeGroup(groupName) {
+            window.currentSelectedRouteGroupName = groupName;
+            renderSelectedRouteGroup(groupName);
+        }
+
+        function renderSelectedRouteGroup(groupName) {
+            const tbody = document.getElementById('routeGroupsTableBody');
+            const actionsBar = document.getElementById('routeGroupActionsBar');
+            if (!tbody) return;
+
+            const group = (window.allRouteGroupsData || []).find(g => g.name === groupName);
+            if (!group) {
+                if (actionsBar) actionsBar.innerHTML = '';
+                tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">未选择或不存在此路线组</div></td></tr>';
+                return;
+            }
+
+            const safeGroupName = safeJS(group.name);
+            if (actionsBar) {
+                actionsBar.innerHTML = `
+                    <button class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="renameRouteGroup('${safeGroupName}')">
+                        重命名组
+                    </button>
+                    <button class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="deleteRouteGroup('${safeGroupName}')">
+                        全组删除
+                    </button>
                 `;
             }
+
+            if (!group.routes || group.routes.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">此组内暂无路线 JSON 文件，可通过上方添加或上传</div></td></tr>';
+                return;
+            }
+
+            let html = '';
+            group.routes.forEach(f => {
+                const safeFileName = safeJS(f.filename);
+                let durDisplay = "-";
+                if (f.duration) durDisplay = Math.floor(f.duration) + "分" + Math.round((f.duration % 1) * 60) + "秒";
+                let paceDisplay = "-";
+                if (f.recode_pace) paceDisplay = Math.floor(f.recode_pace) + "'" + Math.round((f.recode_pace % 1) * 60).toString().padStart(2, '0') + '"';
+
+                html += `
+                    <tr>
+                        <td data-label="路线文件" style="vertical-align: middle;">
+                            <div class="route-file-item" style="display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-width:0;">
+                                <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+                                    <i class="fas fa-map-marked-alt" style="color:var(--text-muted); flex-shrink:0;"></i>
+                                    <span class="route-filename" style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</span>
+                                </div>
+                                <span class="route-filesize" style="font-size:11px; color:var(--text-muted); background:rgba(255,255,255,0.06); padding:2px 7px; border-radius:6px; flex-shrink:0; white-space:nowrap;">${f.size_kb} KB</span>
+                            </div>
+                        </td>
+                        <td data-label="耗时" style="vertical-align: middle;">${durDisplay}</td>
+                        <td data-label="配速" style="vertical-align: middle;">${paceDisplay}</td>
+                        <td data-label="步频" style="vertical-align: middle;">${f.recode_cadence ? `<span style="font-size:13px">${f.recode_cadence}</span><span style="font-size:11px; color:var(--text-secondary)"> 步/分</span>` : '-'}</td>
+                        <td data-label="里程" style="vertical-align: middle; color:var(--success); font-weight:500;">${f.recode_mileage ? f.recode_mileage + ' km' : '-'}</td>
+                        <td data-label="操作" style="vertical-align: middle;">
+                            <div class="action-cell" style="display:flex; gap:8px; align-items: center;" onclick="event.stopPropagation();">
+                                <button class="btn btn-info btn-xs" style="white-space:nowrap;" onclick="previewRoute('${safeGroupName}', '${safeFileName}')">预览</button>
+                                <button class="btn btn-warning btn-xs" style="white-space:nowrap;" onclick="renameRouteFile('${safeGroupName}', '${safeFileName}')">重命名</button>
+                                <button class="btn btn-danger btn-xs" style="white-space:nowrap;" onclick="deleteRouteFile('${safeGroupName}', '${safeFileName}')">删除</button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+        }
+
+        async function loadRouteGroups() {
             const tbody = document.getElementById('routeGroupsTableBody');
-            tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">正在加载路线库数据...</div></td></tr>';
+            const actionsBar = document.getElementById('routeGroupActionsBar');
+            if (!tbody) return;
+
             try {
                 const res = await fetch('/api/route_groups');
                 const result = await res.json();
                 if (result.success) {
-                    window.availableGroups = result.data.map(g => g.name);
-                    if (result.data.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">尚未创建任何路线组文件夹</div></td></tr>';
+                    window.allRouteGroupsData = result.data || [];
+                    window.availableGroups = window.allRouteGroupsData.map(g => g.name);
+
+                    if (window.allRouteGroupsData.length === 0) {
+                        updateRouteGroupSelect([], null);
+                        if (actionsBar) actionsBar.innerHTML = '';
+                        tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">尚未创建任何路线组文件夹，请点击右上角【添加路线组】</div></td></tr>';
                     } else {
-                        let html = '';
-                        result.data.forEach(g => {
-                            const safeGroupName = safeJS(g.name);
-                            html += `
-                                <tr class="group-row" style="cursor: pointer; background-color: rgba(255,255,255,0.05);" onclick="toggleRouteGroupRows('${safeGroupName}')">
-                                    <td data-label="路线组">
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
-                                            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px;">
-                                                <i class="fas fa-folder" id="route-icon-${safeGroupName}" style="color:#fbbf24; font-size:16px;"></i>
-                                                <span style="font-size: 15px; font-weight: bold; color:var(--text-main); letter-spacing: 0.3px;">${g.name}</span>
-                                                <span style="background:rgba(16,185,129,0.1); color:var(--success); padding:1px 10px; border-radius:12px; font-weight:500; font-size:11px; border:1px solid rgba(16,185,129,0.2);">
-                                                    包含 ${g.count} 条路线
-                                                </span>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td data-label="耗时">-</td>
-                                    <td data-label="配速">-</td>
-                                    <td data-label="步频">-</td>
-                                    <td data-label="里程">-</td>
-                                    <td>
-                                        <div class="action-cell" style="display:flex; gap:8px; flex-wrap:nowrap; overflow:visible;" onclick="event.stopPropagation();">
-                                            <button class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="renameRouteGroup('${safeGroupName}')">重命名</button>
-                                            <button class="btn btn-danger btn-sm" style="white-space:nowrap;" onclick="deleteRouteGroup('${safeGroupName}')">全组删除</button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            `;
-                            if (g.routes && g.routes.length > 0) {
-                                g.routes.forEach(f => {
-                                    const safeFileName = safeJS(f.filename);
-                                    let durDisplay = "-";
-                                    if (f.duration) durDisplay = Math.floor(f.duration) + "分" + Math.round((f.duration % 1) * 60) + "秒";
-                                    let paceDisplay = "-";
-                                    if (f.recode_pace) paceDisplay = Math.floor(f.recode_pace) + "'" + Math.round((f.recode_pace % 1) * 60).toString().padStart(2, '0') + '"';
-                                    html += `
-                                        <tr class="child-row route-child-${safeGroupName}" style="display: none; background-color: rgba(0,0,0,0.2);">
-                                            <td data-label="路线文件" style="padding-left: 40px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                                                <i class="fas fa-map-marked-alt" style="color:var(--text-muted); margin-right:8px;"></i>
-                                                ${f.filename} <span style="font-size:11px; color:var(--text-muted);">(${f.size_kb} KB)</span>
-                                            </td>
-                                            <td data-label="耗时">${durDisplay}</td>
-                                            <td data-label="配速">${paceDisplay}</td>
-                                            <td data-label="步频">${f.recode_cadence ? `<span style="font-size:13px">${f.recode_cadence}</span><span style="font-size:11px; color:var(--text-secondary)"> 步/分</span>` : '-'}</td>
-                                            <td data-label="里程" style="color:var(--success);">${f.recode_mileage ? f.recode_mileage + ' km' : '-'}</td>
-                                            <td>
-                                                <div class="action-cell" style="display:flex; gap:8px; flex-wrap:nowrap; overflow:visible;" onclick="event.stopPropagation();">
-                                                    <button class="btn btn-info btn-xs" style="white-space:nowrap;" onclick="previewRoute('${safeGroupName}', '${safeFileName}')">预览</button>
-                                                    <button class="btn btn-warning btn-xs" style="white-space:nowrap;" onclick="renameRouteFile('${safeGroupName}', '${safeFileName}')">重命名</button>
-                                                    <button class="btn btn-danger btn-xs" style="white-space:nowrap;" onclick="deleteRouteFile('${safeGroupName}', '${safeFileName}')">删除</button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    `;
-                                });
-                            } else {
-                                html += `
-                                    <tr class="child-row route-child-${safeGroupName}" style="display: none; background-color: rgba(0,0,0,0.2);">
-                                        <td colspan="6" style="text-align:center; padding-left: 40px; color:var(--text-muted);">此组内暂无路线 JSON 文件</td>
-                                    </tr>
-                                `;
-                            }
-                        });
-                        tbody.innerHTML = html;
+                        // 保持选中
+                        if (!window.currentSelectedRouteGroupName || !window.allRouteGroupsData.some(g => g.name === window.currentSelectedRouteGroupName)) {
+                            window.currentSelectedRouteGroupName = window.allRouteGroupsData[0].name;
+                        }
+
+                        updateRouteGroupSelect(window.allRouteGroupsData, window.currentSelectedRouteGroupName);
+                        renderSelectedRouteGroup(window.currentSelectedRouteGroupName);
                     }
 
-                    // Automatically update the options in schedule panels
                     updateScheduleRouteOptions(window.availableGroups || []);
-                    // Also refresh schedules to handle "Deleted" state
-                    loadSchedules();
+                    if (typeof loadSchedules === 'function') {
+                        loadSchedules();
+                    }
                 } else {
-                    tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state" style="color:var(--danger)">加载失败: ${result.message}</div></td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state" style="color:var(--danger)">加载失败: ${result.message}</div></td></tr>`;
                     window.availableGroups = [];
                 }
             } catch (e) {
                 console.error("加载路线库失败:", e);
-                tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state" style="color:var(--danger)">网络异常: ${e}</div></td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state" style="color:var(--danger)">网络异常: ${e}</div></td></tr>`;
                 window.availableGroups = [];
             }
         }

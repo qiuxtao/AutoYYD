@@ -302,15 +302,48 @@ class YunCore:
                     year = int(term['key'][:4])
                     if year >= 2025:
                         filtered_terms.append(term)
-                except:
-                    # 如果解析失败，保守起见保留
+                except Exception:
                     filtered_terms.append(term)
-                    
+
+            # 严格按时间倒序（最新学期排在最前）进行排序
+            import re
+            def get_term_order_key(t):
+                sjd = t.get('sjd', '')
+                if sjd and '-' in sjd:
+                    start_date = sjd.split('-')[0].strip()
+                    if len(start_date) >= 8:
+                        return start_date
+                key = t.get('key', '')
+                xn_year = t.get('xnYear', '')
+                m_year = re.search(r'(\d{4})', xn_year or key)
+                year = int(m_year.group(1)) if m_year else 2000
+                xq_val = str(t.get('xq', ''))
+                term_num = 2 if ('2' in xq_val or '二' in key) else 1
+                return f"{year:04d}_{term_num}"
+
+            filtered_terms.sort(key=get_term_order_key, reverse=True)
             return True, filtered_terms
         except Exception as e:
             import traceback
             traceback.print_exc()
             return False, str(e)
+
+    @staticmethod
+    def get_current_term_info(terms):
+        """根据当前日期智能识别当前学期（基于 sjd 时间区间如 2026.09.01-2027.01.31）"""
+        if not terms:
+            return None
+        import datetime
+        today_str = datetime.date.today().strftime("%Y.%m.%d")
+        for t in terms:
+            sjd = t.get('sjd', '')
+            if '-' in sjd:
+                parts = sjd.split('-')
+                if len(parts) == 2:
+                    start, end = parts[0].strip(), parts[1].strip()
+                    if start <= today_str <= end:
+                        return t
+        return terms[0]
 
     async def get_term_history(self, term_value):
         try:
