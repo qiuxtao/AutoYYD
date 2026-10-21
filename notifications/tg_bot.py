@@ -14,22 +14,24 @@ def get_tg_config():
     db.close()
     return token, proxy
 
-def notify_run_success(chat_id: str, notify_type: str, username: str, mileage: float, time_minutes: float, raw_res: str = ""):
+def notify_run_success(chat_id: str, notify_type: str, username: str, mileage: float, time_minutes: float, raw_res: str = "", face_info: str = ""):
     tg_token, tg_proxy = get_tg_config()
     if not tg_token:
         logger.warning("Telegram Bot Token is not configured in config.ini [TGBot].")
         return
-    text = f"✅ 【云运动打卡成功】\n👤 账号: {username}\n🏃 距离: {mileage} 公里\n⏱️ 用时: {time_minutes:.1f} 分钟\n{raw_res}"
+    face_line = f"\n📸 人脸核验: {face_info}" if face_info else ""
+    text = f"✅ 【云运动打卡成功】\n👤 账号: {username}\n🏃 距离: {mileage} 公里\n⏱️ 用时: {time_minutes:.1f} 分钟{face_line}\n{raw_res}"
     success, message = _send_tg_message(chat_id, tg_token, text, tg_proxy)
     if not success:
         logger.error(f"Telegram notification failed: {message}")
 
-def notify_run_failed(chat_id: str, notify_type: str, username: str, msg: str):
+def notify_run_failed(chat_id: str, notify_type: str, username: str, msg: str, face_info: str = ""):
     tg_token, tg_proxy = get_tg_config()
     if not tg_token:
         logger.warning("Telegram Bot Token is not configured in config.ini [TGBot].")
         return
-    text = f"❌ 【云运动打卡失败】\n👤 账号: {username}\n{msg}"
+    face_line = f"\n📸 人脸核验: {face_info}" if face_info else ""
+    text = f"❌ 【云运动打卡失败】\n👤 账号: {username}{face_line}\n⚠️ 原因: {msg}"
     success, message = _send_tg_message(chat_id, tg_token, text, tg_proxy)
     if not success:
         logger.error(f"Telegram notification failed: {message}")

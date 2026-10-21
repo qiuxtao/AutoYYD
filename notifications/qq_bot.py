@@ -90,15 +90,17 @@ async def send_private_msg_async(user_id: str, message: str):
         "message": message
     })
 
-def notify_run_success(qq_number: str, notify_type: str, username: str, mileage: float, time_minutes: float, raw_res: str = ""):
-    msg = f"✅ 好耶！云运动打卡成功了喵>_<\n👤 用户: {username}\n🏃 距离: {mileage} 公里\n⏱️ 用时: {time_minutes:.1f} 分钟\n{raw_res}"
+def notify_run_success(qq_number: str, notify_type: str, username: str, mileage: float, time_minutes: float, raw_res: str = "", face_info: str = ""):
+    face_line = f"\n📸 人脸核验: {face_info}" if face_info else ""
+    msg = f"✅ 好耶！云运动打卡成功了喵>_<\n👤 用户: {username}\n🏃 距离: {mileage} 公里\n⏱️ 用时: {time_minutes:.1f} 分钟{face_line}\n{raw_res}"
     if notify_type == "group":
         send_group_msg(qq_number, msg)
     else:
         send_private_msg(qq_number, msg)
 
-def notify_run_failed(qq_number: str, notify_type: str, username: str, reason: str):
-    msg = f"❌ 云运动打卡失败x_x\n👤 用户: {username}\n{reason}"
+def notify_run_failed(qq_number: str, notify_type: str, username: str, reason: str, face_info: str = ""):
+    face_line = f"\n📸 人脸核验: {face_info}" if face_info else ""
+    msg = f"❌ 云运动打卡失败x_x\n👤 用户: {username}{face_line}\n⚠️ 原因: {reason}"
     if notify_type == "group":
         send_group_msg(qq_number, msg)
     else:

@@ -27,7 +27,13 @@
                                 <td data-label="所属学校" style="font-size: 12px; color: var(--text-muted);">{{ u.school_name or '-' }}</td>
                                 <td data-label="系统学号">{{ u.yun_username }}</td>
                                 <td>
-                                    <div class="action-cell" style="display:flex; gap:8px;">
+                                    <div class="action-cell" style="display:flex; gap:8px; align-items:center;">
+                                        <button class="btn btn-secondary" onclick="openFaceManager({{ u.id }}, '{{ u.username }}')" title="管理打卡核验人脸照片">
+                                            人脸管理
+                                            <span class="badge {% if u.faces|length > 0 %}badge-success{% else %}badge-neutral{% endif %}" id="user-face-badge-{{ u.id }}" style="margin-left:4px; font-size:11px; padding:2px 6px;">
+                                                {{ u.faces|length }} 张
+                                            </span>
+                                        </button>
                                         <button class="btn btn-info" onclick="viewHistory({{ u.id }}, '{{ u.username }}')">云端记录</button>
                                         <button class="btn btn-warning" onclick="editUser({{ u.id }})">编辑</button>
                                         <form id="delete-user-{{ u.id }}" action="/users/delete" method="POST" style="margin:0;">

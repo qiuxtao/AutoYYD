@@ -52,6 +52,26 @@ class User(Base):
     schedules = relationship("Schedule", back_populates="user", cascade="all, delete-orphan")
     run_logs = relationship("RunLog", back_populates="user", cascade="all, delete-orphan")
     push_group = relationship("PushGroup", back_populates="users")
+    faces = relationship("UserFace", back_populates="user", cascade="all, delete-orphan")
+
+class UserFace(Base):
+    __tablename__ = 'user_faces'
+    
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False)
+    file_path = Column(String, nullable=False)   # 存储相对路径: faces/{user_id}/{filename}
+    filename = Column(String, nullable=False)    # 原始文件名或展示名
+    file_size_kb = Column(Float, default=0.0)    # 压缩后实际体积 (KB)
+    width = Column(Integer, default=0)
+    height = Column(Integer, default=0)
+    aspect_ratio = Column(Float, default=1.0)
+    brightness = Column(Float, default=0.0)      # 质检亮度分
+    contrast = Column(Float, default=0.0)        # 质检对比度分
+    is_qualified = Column(Boolean, default=True) # 是否达标
+    check_detail = Column(Text, default="")      # 质检指标 JSON
+    created_at = Column(DateTime, default=datetime.now)
+
+    user = relationship("User", back_populates="faces")
 
 class PushGroup(Base):
     __tablename__ = 'push_groups'

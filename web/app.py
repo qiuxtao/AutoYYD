@@ -11,7 +11,7 @@ from web.database import init_db
 from web.dependencies import NotAuthenticatedException
 from web.logging_config import configure_logging
 from web.middleware import real_ip_middleware
-from web.routers import api, onebot_ws, pages
+from web.routers import api, onebot_ws, pages, faces
 
 
 configure_logging()
@@ -42,3 +42,5 @@ def on_startup():
 app.include_router(pages.router)
 app.include_router(api.router)
 app.include_router(onebot_ws.router)
+app.include_router(faces.router)
+

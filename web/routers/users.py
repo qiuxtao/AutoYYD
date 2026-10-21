@@ -56,7 +56,7 @@ async def add_user(
         device_id=device_id,
         device_name="Xiaomi",
         uuid=uuid_str,
-        sys_edition="14",
+        sys_edition="14"
     )
     db.add(new_user)
     db.commit()

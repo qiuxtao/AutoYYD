@@ -75,6 +75,10 @@ async def edit_schedule_group(
             s.run_days = run_days_str
             s.random_delay_minutes = random_delay_minutes
             s.target_run_count = target_run_count
+            if not s.is_active or s.last_run_status == "已达标":
+                s.is_active = True
+                if s.last_run_status == "已达标":
+                    s.last_run_status = "Pending"
             
     for uid in new_user_ids - existing_user_ids:
         new_sched = models.Schedule(
@@ -129,13 +133,15 @@ async def get_schedule_logs(
                 steps = []
         history.append({
             "id": l.id,
+            "schedule_id": l.schedule_id or schedule_id,
             "run_time": l.run_time.strftime("%Y-%m-%d %H:%M:%S") if l.run_time else "",
             "status": l.status,
             "message": l.message,
             "mileage": l.mileage,
             "duration": l.duration,
             "route_name": l.route_name,
-            "steps": steps
+            "steps": steps,
+            "step_logs": steps
         })
 
     res_data = {
@@ -160,11 +166,14 @@ async def get_schedule_logs(
 @router.get("/api/runs/execute_stream")
 async def execute_schedule_stream(
     schedule_id: int,
+    auto_start: bool = False,
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
     """
     通过 Server-Sent Events (SSE) 实时执行或接入指定调度计划并向前端流式传输执行日志。
+    只有显式指定 auto_start=True 时，才会在任务未运行时主动启动；
+    默认为只读监听，任务未运行时直接推送结束包并关闭连接，防止 EventSource 重连产生启动死循环。
     """
     from jobs.tasks import ACTIVE_RUNNING_TASKS, run_job_for_user
 
@@ -179,13 +188,24 @@ async def execute_schedule_stream(
 
     async def log_stream_generator():
         queue = asyncio.Queue()
+        sent_step_ids = set()
 
         if sched_id in ACTIVE_RUNNING_TASKS:
             task_state = ACTIVE_RUNNING_TASKS[sched_id]
-            task_state.setdefault("subscribers", []).append(queue)
-            for step in list(task_state.get("steps", [])):
+            # 先回放已有步骤快照并记录已发送 ID
+            existing_steps = list(task_state.get("steps", []))
+            for step in existing_steps:
+                s_id = step.get("id")
+                if s_id is not None:
+                    sent_step_ids.add(s_id)
                 yield f"data: {json.dumps(step)}\n\n"
+            task_state.setdefault("subscribers", []).append(queue)
         else:
+            if not auto_start:
+                # 默认只读监听：若当前不在运行，直接推送完成信号，防止前端 EventSource 重连自动触发执行
+                yield f"data: {json.dumps({'time': '', 'level': 'INFO', 'msg': '打卡任务未在运行或已结束', 'done': True})}\n\n"
+                return
+
             async def run_task_wrapper():
                 try:
                     await run_job_for_user(user_id, sched_id)
@@ -197,15 +217,34 @@ async def execute_schedule_stream(
             asyncio.create_task(run_task_wrapper())
             await asyncio.sleep(0.05)
             if sched_id in ACTIVE_RUNNING_TASKS:
-                ACTIVE_RUNNING_TASKS[sched_id].setdefault("subscribers", []).append(queue)
+                task_state = ACTIVE_RUNNING_TASKS[sched_id]
+                existing_steps = list(task_state.get("steps", []))
+                for step in existing_steps:
+                    s_id = step.get("id")
+                    if s_id is not None and s_id not in sent_step_ids:
+                        sent_step_ids.add(s_id)
+                        yield f"data: {json.dumps(step)}\n\n"
+                task_state.setdefault("subscribers", []).append(queue)
 
+        last_sent_msg = ""
         try:
             while True:
                 try:
                     item = await asyncio.wait_for(queue.get(), timeout=25.0)
                     if item.get("done") and not item.get("msg"):
-                        yield f"data: {json.dumps({'time': '', 'level': 'INFO', 'msg': '执行流程已结束', 'done': True})}\n\n"
+                        if "执行流程已结束" not in last_sent_msg:
+                            yield f"data: {json.dumps({'time': '', 'level': 'INFO', 'msg': '执行流程已结束', 'done': True})}\n\n"
+                        else:
+                            yield f"data: {json.dumps({'done': True})}\n\n"
                         break
+
+                    s_id = item.get("id")
+                    if s_id is not None and s_id in sent_step_ids:
+                        continue
+                    if s_id is not None:
+                        sent_step_ids.add(s_id)
+
+                    last_sent_msg = item.get("msg", "")
                     yield f"data: {json.dumps(item)}\n\n"
                     if item.get("done"):
                         break
@@ -283,16 +322,17 @@ async def stop_schedule_run(
     from fastapi.responses import JSONResponse
     
     stopped = stop_job_by_schedule_id(schedule_id)
+    
+    # 同步检查修正数据库中的状态
+    s = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
+    if s and s.last_run_status in ["Running", "运行中"]:
+        s.last_run_status = "失败"
+        db.commit()
+
     if stopped:
-        return JSONResponse({"success": True, "message": "已向打卡任务发送终止指令，任务即将停止"})
+        return JSONResponse({"success": True, "message": "已向打卡任务发送终止指令，任务正在停止"})
     else:
-        # 兼容处理数据库中残留的 Running 状态
-        s = db.query(models.Schedule).filter(models.Schedule.id == schedule_id).first()
-        if s and s.last_run_status in ["Running", "运行中"]:
-            s.last_run_status = "失败"
-            db.commit()
-            return JSONResponse({"success": True, "message": "任务已标记为停止"})
-        return JSONResponse({"success": False, "message": "当前没有正在运行的该打卡任务"})
+        return JSONResponse({"success": True, "message": "该打卡任务当前已处于停止状态"})
 
 @router.get("/api/schedules")
 async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(check_admin)):

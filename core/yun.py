@@ -208,6 +208,7 @@ class YunCore:
             self.raDislikes = run_data['raDislikes']
             self.raCadenceMin = run_data['raCadenceMin'] + self.cadence_min_offset
             self.raCadenceMax = run_data['raCadenceMax'] + self.cadence_max_offset
+            self.runFaceStatus = str(run_data.get('runFaceStatus', 'N') or 'N').strip().upper()
             return True, "Success"
         except Exception as e:
             traceback.print_exc()
@@ -230,11 +231,39 @@ class YunCore:
                 self.recordStartTime = j['data']['recordStartTime']
                 self.crsRunRecordId = j['data']['id']
                 self.userName = j['data']['studentId']
+                self.randomList = j['data'].get('randomList') or []
+                self.faceTime = j['data'].get('faceTime')
                 return True, "云运动任务创建成功"
             except KeyError as e:
                 return False, f"API returned 200 but missing field {e}. Full response: {j}"
         else:
             return False, f"API `/run/start` failed. Full response: {j}"
+
+    async def compare_face(self, face_b64: str):
+        """调用云运动人脸比对接口 /run/appFace/runFaceInfoComparison（APK 3.6.6 规范）。
+        
+        仅传递 faceBaseData 与 recordId，走通用加密拦截器，不进行额外 gzip。
+        """
+        data = {
+            "faceBaseData": face_b64,
+            "recordId": str(self.crsRunRecordId)
+        }
+        resp = await self.default_post("/run/appFace/runFaceInfoComparison", json.dumps(data), isBytes=False)
+        try:
+            j = json.loads(resp)
+        except Exception as e:
+            return False, f"人脸比对响应解析失败: {resp}", {}
+
+        if j.get('code') != 200:
+            return False, f"服务端业务错误: {j.get('msg', '未知错误')}", j
+
+        data_obj = j.get('data') or {}
+        status = data_obj.get('status')
+        if status == 'Y':
+            return True, "人脸比对核验成功", data_obj
+        else:
+            msg = data_obj.get('msg', 'status!=Y')
+            return False, f"人脸核验未通过: {msg}", data_obj
 
     async def split_by_points_map(self, points, speed_pace):
         data = {

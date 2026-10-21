@@ -15,6 +15,15 @@
         
         window.allScheduleGroups = {};
         window.currentSelectedScheduleGroupId = null;
+        let currentExecModalStepIds = new Set();
+        let currentExecModalStepFingerprints = new Set();
+
+        function resetExecTerminalLogs() {
+            const logsEl = document.getElementById("execTerminalLogs");
+            if (logsEl) logsEl.innerHTML = "";
+            currentExecModalStepIds.clear();
+            currentExecModalStepFingerprints.clear();
+        }
 
         function formatRunDays(runDaysStr) {
             if (!runDaysStr || runDaysStr === '1,2,3,4,5,6,7') return '每日执行';
@@ -350,6 +359,12 @@
                     stopBtn.innerText = "正在停止...";
                 }
 
+                // 立即关闭前端 SSE 连接，杜绝浏览器在停止过程中自动重连
+                if (window.currentExecModalEventSource) {
+                    window.currentExecModalEventSource.close();
+                    window.currentExecModalEventSource = null;
+                }
+
                 try {
                     const formData = new FormData();
                     formData.append("schedule_id", scheduleId);
@@ -360,8 +375,12 @@
                     const res = await resp.json();
                     if (res.success) {
                         showToast(res.message, "warning");
-                        appendExecModalLog(new Date().toLocaleTimeString(), "WARN", "已发送终止信号，正在中止打卡任务...");
-                        setTimeout(loadSchedules, 1000);
+                        appendExecModalLog(new Date().toLocaleTimeString(), "WARN", "打卡任务已终止。");
+                        updateModalStatus('failed', '已停止运行');
+                        if (window.currentExecModalState) {
+                            window.currentExecModalState.isRunning = false;
+                        }
+                        setTimeout(loadSchedules, 500);
                     } else {
                         showToast(res.message || "停止请求失败", "error");
                         if (stopBtn) {
@@ -381,6 +400,13 @@
 
         function stopScheduleFromList(scheduleId, username) {
             showConfirmModal('停止打卡任务', `确定要立即终止账户【${username}】正在进行的打卡任务吗？`, async () => {
+                // 若当前控制台正连着此任务，立即切断 SSE
+                if (window.currentExecModalEventSource && window.currentExecModalState && String(window.currentExecModalState.scheduleId) === String(scheduleId)) {
+                    window.currentExecModalEventSource.close();
+                    window.currentExecModalEventSource = null;
+                    updateModalStatus('failed', '已停止运行');
+                }
+
                 try {
                     const formData = new FormData();
                     formData.append("schedule_id", scheduleId);
@@ -391,7 +417,7 @@
                     const res = await resp.json();
                     if (res.success) {
                         showToast(res.message, "warning");
-                        setTimeout(loadSchedules, 1000);
+                        setTimeout(loadSchedules, 500);
                     } else {
                         showToast(res.message || "停止失败", "error");
                     }
@@ -456,9 +482,8 @@
         }
 
         function renderHistoryStepLogs(record) {
-            const logsEl = document.getElementById("execTerminalLogs");
-            if (!logsEl) return;
-            logsEl.innerHTML = "";
+            resetExecTerminalLogs();
+            const container = document.getElementById("execTerminalContainer");
 
             if (!record) {
                 appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "未找到对应的历史记录详情。");
@@ -469,33 +494,50 @@
             const isSuccess = record.status === 'Success';
             updateModalStatus(isSuccess ? 'success' : 'failed', isSuccess ? '打卡成功' : '打卡失败');
 
-            appendExecModalLog(record.run_time, "INFO", `=== 运行历史 #${record.id} | 状态: ${isSuccess ? '成功' : '失败'} | 里程: ${record.mileage || 0}km | 耗时: ${record.duration || 0}s | 路线: ${record.route_name || '默认路线'} ===`);
+            const steps = (record.steps && Array.isArray(record.steps) && record.steps.length > 0)
+                ? record.steps
+                : (record.step_logs && Array.isArray(record.step_logs) && record.step_logs.length > 0 ? record.step_logs : null);
 
-            if (record.step_logs && Array.isArray(record.step_logs) && record.step_logs.length > 0) {
-                record.step_logs.forEach(step => {
-                    appendExecModalLog(step.time, step.level, step.msg);
+            if (steps && steps.length > 0) {
+                steps.forEach(step => {
+                    appendExecModalLog(step.time, step.level, step.msg, step.id);
                 });
+                // 若历史步骤中末尾未记录“执行流程已结束”，自动补充，以保持与正在运行结束时完全一致的控制台呈现
+                const lastStep = steps[steps.length - 1];
+                if (lastStep && lastStep.msg !== "执行流程已结束") {
+                    appendExecModalLog(lastStep.time, "INFO", "执行流程已结束");
+                }
             } else if (record.message) {
-                appendExecModalLog(record.run_time, isSuccess ? "SUCCESS" : "ERROR", record.message);
+                const t = record.run_time ? (record.run_time.includes(" ") ? record.run_time.split(" ")[1] : record.run_time) : new Date().toLocaleTimeString();
+                const lines = record.message.split('\n').map(l => l.trim()).filter(Boolean);
+                if (lines.length > 0) {
+                    lines.forEach(line => {
+                        appendExecModalLog(t, isSuccess ? "SUCCESS" : "ERROR", line);
+                    });
+                } else {
+                    appendExecModalLog(t, isSuccess ? "SUCCESS" : "ERROR", record.message);
+                }
+                appendExecModalLog(t, "INFO", "执行流程已结束");
             } else {
-                appendExecModalLog(record.run_time, "INFO", "此历史记录无详细步骤数据。");
+                appendExecModalLog(record.run_time || new Date().toLocaleTimeString(), "INFO", "此历史记录无详细步骤数据。");
             }
 
-            appendExecModalLog(record.run_time, "INFO", "=== 历史日志回溯结束 ===");
+            if (container) {
+                container.scrollTop = container.scrollHeight;
+            }
         }
 
         function switchExecModalRecord(value) {
             if (!window.currentExecModalState) return;
 
             if (value === "current") {
-                const logsEl = document.getElementById("execTerminalLogs");
-                if (logsEl) logsEl.innerHTML = "";
+                resetExecTerminalLogs();
                 updateModalStatus('running', '正在执行中...');
-                if (window.currentExecModalState.currentRun && window.currentExecModalState.currentRun.steps) {
-                    window.currentExecModalState.currentRun.steps.forEach(s => appendExecModalLog(s.time, s.level, s.msg));
-                }
                 if (!window.currentExecModalEventSource) {
-                    connectScheduleStream(window.currentExecModalState.scheduleId);
+                    appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "正在接入实时打卡控制台，同步任务进度...");
+                    connectScheduleStream(window.currentExecModalState.scheduleId, false);
+                } else if (window.currentExecModalState.currentRun && window.currentExecModalState.currentRun.steps) {
+                    window.currentExecModalState.currentRun.steps.forEach(s => appendExecModalLog(s.time, s.level, s.msg, s.id));
                 }
                 return;
             }
@@ -517,13 +559,16 @@
             }
         }
 
-        function connectScheduleStream(scheduleId) {
+        function connectScheduleStream(scheduleId, autoStart = false) {
             if (window.currentExecModalEventSource) {
                 window.currentExecModalEventSource.close();
                 window.currentExecModalEventSource = null;
             }
 
-            const evtSource = new EventSource(`/api/runs/execute_stream?schedule_id=${scheduleId}`);
+            const url = autoStart 
+                ? `/api/runs/execute_stream?schedule_id=${scheduleId}&auto_start=true` 
+                : `/api/runs/execute_stream?schedule_id=${scheduleId}`;
+            const evtSource = new EventSource(url);
             window.currentExecModalEventSource = evtSource;
 
             evtSource.onmessage = function(event) {
@@ -531,7 +576,7 @@
                 try {
                     const data = JSON.parse(event.data);
                     if (data.msg) {
-                        appendExecModalLog(data.time, data.level, data.msg);
+                        appendExecModalLog(data.time, data.level, data.msg, data.id);
                     }
                     if (data.done) {
                         evtSource.close();
@@ -589,8 +634,7 @@
 
         function runScheduleNow(scheduleId, username) {
             openExecutionModalHelper(username, scheduleId);
-            const logsEl = document.getElementById("execTerminalLogs");
-            if (logsEl) logsEl.innerHTML = "";
+            resetExecTerminalLogs();
             updateModalStatus('running', '正在执行中...');
 
             populateExecModalHistoryOptions({ is_running: true, history: [] }, 'current');
@@ -615,13 +659,13 @@
                 })
                 .catch(err => console.warn("获取任务历史失败:", err));
 
-            connectScheduleStream(scheduleId);
+            // 主动启动任务：传 autoStart = true
+            connectScheduleStream(scheduleId, true);
         }
 
         async function viewScheduleLogs(scheduleId, username) {
             openExecutionModalHelper(username, scheduleId);
-            const logsEl = document.getElementById("execTerminalLogs");
-            if (logsEl) logsEl.innerHTML = "";
+            resetExecTerminalLogs();
             updateModalStatus('neutral', '正在获取运行记录...');
 
             const selectContainer = document.getElementById("exec_modal_history_select_modern");
@@ -647,12 +691,10 @@
                     if (data.is_running) {
                         populateExecModalHistoryOptions(data, 'current');
                         updateModalStatus('running', '正在执行中...');
-                        if (data.current_run && data.current_run.steps && data.current_run.steps.length > 0) {
-                            data.current_run.steps.forEach(s => appendExecModalLog(s.time, s.level, s.msg));
-                        } else {
-                            appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "已接入正在运行的任务，正在监听实时进度打点...");
-                        }
-                        connectScheduleStream(scheduleId);
+                        resetExecTerminalLogs();
+                        // 移除前置手动 forEach 渲染，由 connectScheduleStream 统一负责历史回放和实时日志，从源头杜绝双重打印
+                        appendExecModalLog(new Date().toLocaleTimeString(), "INFO", "正在接入实时打卡控制台，同步任务进度...");
+                        connectScheduleStream(scheduleId, false);
                     } else if (data.history && data.history.length > 0) {
                         const latest = data.history[0];
                         populateExecModalHistoryOptions(data, latest.id);
@@ -673,10 +715,25 @@
             }
         }
 
-        function appendExecModalLog(timeStr, level, msg) {
+        function appendExecModalLog(timeStr, level, msg, stepId = null) {
             const logsEl = document.getElementById("execTerminalLogs");
             const container = document.getElementById("execTerminalContainer");
             if (!logsEl || !container) return;
+
+            // 严格去重逻辑：防止因双重调用、历史回放或 SSE 闪断重连导致日志重复输出
+            if (stepId !== null && stepId !== undefined) {
+                const sIdStr = String(stepId);
+                if (currentExecModalStepIds.has(sIdStr)) {
+                    return;
+                }
+                currentExecModalStepIds.add(sIdStr);
+            } else if (timeStr && msg) {
+                const fp = `${timeStr}|${(level || 'INFO').toUpperCase()}|${msg}`;
+                if (currentExecModalStepFingerprints.has(fp)) {
+                    return;
+                }
+                currentExecModalStepFingerprints.add(fp);
+            }
 
             const row = document.createElement("div");
             row.style.display = "flex";
@@ -685,7 +742,11 @@
             row.style.marginBottom = "4px";
             row.style.wordBreak = "break-all";
 
-            const t = timeStr || new Date().toLocaleTimeString();
+            let t = timeStr || new Date().toLocaleTimeString();
+            if (t.includes(" ")) {
+                const parts = t.split(" ");
+                t = parts[parts.length - 1];
+            }
             let levelHtml = "";
             let msgColor = "#cbd5e1";
 

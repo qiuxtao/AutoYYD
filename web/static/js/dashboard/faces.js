@@ -1,0 +1,562 @@
+/**
+ * faces.js - 账号人脸照片管理、多文件上传与拖拽质检交互逻辑
+ */
+
+// 当前查看人脸的用户 ID
+let currentFaceUserId = null;
+// 待上传的文件列表
+let pendingFaceFiles = [];
+// 当前账号已绑定的照片数
+let currentExistingFacesCount = 0;
+
+/**
+ * 打开人脸管理模态框
+ * @param {number} userId 
+ * @param {string} username 
+ */
+function openFaceManager(userId, username) {
+    currentFaceUserId = userId;
+    document.getElementById('currentFaceUserId').value = userId;
+    document.getElementById('faceModalUser').innerText = `(${username})`;
+
+    // 重置上传控件与反馈
+    resetFaceUploadForm();
+
+    // 初始化拖拽事件监听（若尚未绑定）
+    initFaceDropZone();
+
+    // 打开模态框
+    openModal('faceManagerModal');
+
+    // 加载人脸列表
+    loadUserFaces(userId);
+}
+
+/**
+ * 初始化拖拽事件
+ */
+function initFaceDropZone() {
+    const dropZone = document.getElementById('faceDropZone');
+    if (!dropZone || dropZone.dataset.initialized) return;
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.style.borderColor = 'var(--primary, #007aff)';
+            dropZone.style.background = 'rgba(0, 122, 255, 0.08)';
+        }, false);
+    });
+
+    ['dragleave', 'dragend'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+            dropZone.style.background = 'rgba(255, 255, 255, 0.02)';
+        }, false);
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        dropZone.style.background = 'rgba(255, 255, 255, 0.02)';
+
+        const dt = e.dataTransfer;
+        if (dt && dt.files && dt.files.length > 0) {
+            onFaceFilesSelected(dt.files);
+        }
+    }, false);
+
+    dropZone.dataset.initialized = 'true';
+}
+
+/**
+ * 重置上传控件与反馈
+ */
+function resetFaceUploadForm() {
+    pendingFaceFiles = [];
+
+    const fileInput = document.getElementById('faceFileInput');
+    if (fileInput) fileInput.value = '';
+
+    const selectedBar = document.getElementById('faceSelectedFilesBar');
+    if (selectedBar) selectedBar.style.display = 'none';
+
+    const chipsList = document.getElementById('selectedFilesChipsList');
+    if (chipsList) chipsList.innerHTML = '';
+
+    const submitBtn = document.getElementById('faceUploadSubmitBtn');
+    if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerText = '立即统一质检并上传';
+    }
+
+    const dropZone = document.getElementById('faceDropZone');
+    if (dropZone) {
+        dropZone.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        dropZone.style.background = 'rgba(255, 255, 255, 0.02)';
+    }
+
+    const feedback = document.getElementById('faceUploadFeedback');
+    if (feedback) {
+        feedback.style.display = 'none';
+        feedback.innerHTML = '';
+        feedback.style.background = 'transparent';
+        feedback.style.border = 'none';
+    }
+}
+
+/**
+ * 文件选择或拖入事件 (支持多次追加添加与自动去重)
+ * @param {FileList|Array} files 
+ */
+function onFaceFilesSelected(files) {
+    if (!files || files.length === 0) return;
+
+    // 过滤出图片格式
+    const incoming = Array.from(files).filter(f => f.type.startsWith('image/'));
+    if (incoming.length === 0) {
+        showToast('请选择有效的图片文件 (JPG/PNG/WEBP)', 'warning');
+        return;
+    }
+
+    // 每次选择后清空 input 的 value，确保下次点击即使选同一张图也能触发 onchange
+    const fileInput = document.getElementById('faceFileInput');
+    if (fileInput) fileInput.value = '';
+
+    let addedCount = 0;
+    let skippedDuplicate = 0;
+
+    for (const f of incoming) {
+        // 重复检测 (同名、同大小且最后修改时间一致视为同一张)
+        const isDuplicate = pendingFaceFiles.some(
+            p => p.name === f.name && p.size === f.size && p.lastModified === f.lastModified
+        );
+        if (isDuplicate) {
+            skippedDuplicate++;
+            continue;
+        }
+
+        pendingFaceFiles.push(f);
+        addedCount++;
+    }
+
+    if (skippedDuplicate > 0 && addedCount === 0) {
+        showToast(`已跳过 ${skippedDuplicate} 个重复的照片文件`, 'info');
+    }
+
+    renderPendingFaceFiles();
+}
+
+/**
+ * 渲染待上传文件清单与芯片标签
+ */
+function renderPendingFaceFiles() {
+    const selectedBar = document.getElementById('faceSelectedFilesBar');
+    const chipsList = document.getElementById('selectedFilesChipsList');
+    const countBadge = document.getElementById('selectedFilesCountBadge');
+    const submitBtn = document.getElementById('faceUploadSubmitBtn');
+    const feedback = document.getElementById('faceUploadFeedback');
+
+    if (feedback) feedback.style.display = 'none';
+
+    if (!pendingFaceFiles || pendingFaceFiles.length === 0) {
+        if (selectedBar) selectedBar.style.display = 'none';
+        if (chipsList) chipsList.innerHTML = '';
+        return;
+    }
+
+    if (selectedBar) selectedBar.style.display = 'flex';
+    if (countBadge) countBadge.innerText = `待审核 ${pendingFaceFiles.length} 张`;
+    if (submitBtn) {
+        submitBtn.innerText = `立即统一质检并上传 (${pendingFaceFiles.length} 张)`;
+    }
+
+    if (chipsList) {
+        chipsList.innerHTML = '';
+        pendingFaceFiles.forEach((file, idx) => {
+            const chip = document.createElement('div');
+            chip.style.cssText = `
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                background: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 4px;
+                padding: 3px 8px;
+                font-size: 11px;
+                color: var(--text-primary);
+                max-width: 100%;
+                word-break: break-all;
+            `;
+
+            const nameSpan = document.createElement('span');
+            nameSpan.style.cssText = 'overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+            nameSpan.innerText = `${file.name} (${(file.size / 1024).toFixed(0)}KB)`;
+            nameSpan.title = file.name;
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.style.cssText = `
+                background: transparent;
+                border: none;
+                color: var(--text-muted);
+                cursor: pointer;
+                font-size: 14px;
+                line-height: 1;
+                padding: 0 2px;
+                margin-left: 2px;
+            `;
+            removeBtn.innerText = '×';
+            removeBtn.title = '移除此文件';
+            removeBtn.onmouseover = () => removeBtn.style.color = '#dc3545';
+            removeBtn.onmouseout = () => removeBtn.style.color = 'var(--text-muted)';
+            removeBtn.onclick = (e) => {
+                e.stopPropagation();
+                removePendingFaceFile(idx);
+            };
+
+            chip.appendChild(nameSpan);
+            chip.appendChild(removeBtn);
+            chipsList.appendChild(chip);
+        });
+    }
+}
+
+/**
+ * 移除某张待上传的照片
+ * @param {number} idx 
+ */
+function removePendingFaceFile(idx) {
+    if (idx >= 0 && idx < pendingFaceFiles.length) {
+        pendingFaceFiles.splice(idx, 1);
+        renderPendingFaceFiles();
+    }
+}
+
+/**
+ * 加载用户人脸照片列表
+ * @param {number} userId 
+ */
+async function loadUserFaces(userId) {
+    const loadingEl = document.getElementById('faceListLoading');
+    const emptyEl = document.getElementById('faceEmptyState');
+    const gridEl = document.getElementById('faceCardsGrid');
+    const countBadge = document.getElementById('faceCountBadge');
+    const uploadContainer = document.getElementById('faceUploadContainer');
+
+    loadingEl.style.display = 'block';
+    emptyEl.style.display = 'none';
+    gridEl.innerHTML = '';
+
+    try {
+        const resp = await fetch(`/api/users/${userId}/faces`);
+        const data = await resp.json();
+
+        loadingEl.style.display = 'none';
+
+        if (!data.success) {
+            showToast(data.message || '加载人脸失败', 'error');
+            return;
+        }
+
+        const faces = data.faces || [];
+        const count = faces.length;
+
+        // 记录全局当前已有照片数
+        currentExistingFacesCount = count;
+
+        // 更新弹窗徽章
+        countBadge.innerText = count > 0 ? `已绑定 ${count} 张` : '未绑定照片';
+        countBadge.className = count > 0 ? 'badge badge-success' : 'badge badge-neutral';
+
+        // 更新账号表格行中的徽章
+        const rowBadge = document.getElementById(`user-face-badge-${userId}`);
+        if (rowBadge) {
+            rowBadge.innerText = `${count} 张`;
+            rowBadge.className = `badge ${count > 0 ? 'badge-success' : 'badge-neutral'}`;
+        }
+
+        // 上传区域常开，不限制总数量
+        uploadContainer.style.display = 'block';
+
+        if (count === 0) {
+            emptyEl.style.display = 'block';
+            return;
+        }
+
+        // 渲染卡片
+        faces.forEach(f => {
+            const card = document.createElement('div');
+            card.className = 'face-card';
+            card.style.cssText = `
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 8px;
+                padding: 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                transition: transform 0.2s, border-color 0.2s;
+            `;
+
+            // 图像预览
+            const imgContainer = document.createElement('div');
+            imgContainer.style.cssText = `
+                width: 100%;
+                height: 180px;
+                border-radius: 6px;
+                overflow: hidden;
+                background: rgba(0, 0, 0, 0.3);
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                position: relative;
+            `;
+
+            if (f.file_exists === false) {
+                imgContainer.innerHTML = `
+                    <div style="display:flex; flex-direction:column; align-items:center; gap:6px; color:#ff4d4f; padding:12px; text-align:center;">
+                        <span style="font-size:28px;">⚠️</span>
+                        <span style="font-size:12px; font-weight:bold;">物理文件丢失</span>
+                        <span style="font-size:10px; color:var(--text-muted);">容器重建未挂载或文件被删除</span>
+                    </div>
+                `;
+            } else {
+                const img = document.createElement('img');
+                img.src = f.preview_url;
+                img.alt = f.filename;
+                img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;';
+                img.onclick = () => window.open(f.preview_url, '_blank');
+                img.onerror = () => {
+                    img.style.display = 'none';
+                    imgContainer.innerHTML = `
+                        <div style="display:flex; flex-direction:column; align-items:center; gap:6px; color:#ff4d4f; padding:12px; text-align:center;">
+                            <span style="font-size:28px;">⚠️</span>
+                            <span style="font-size:12px; font-weight:bold;">图片读取失败</span>
+                            <span style="font-size:10px; color:var(--text-muted);">物理文件不存在或无读取权限</span>
+                        </div>
+                    `;
+                };
+                imgContainer.appendChild(img);
+            }
+
+            // 指标信息
+            const isPreprocessed = f.check_detail && f.check_detail.preprocessed;
+            const origError = f.check_detail && f.check_detail.original_error;
+            let badgeHtml = '';
+            if (f.file_exists === false) {
+                badgeHtml = `<span class="badge" style="font-size:10px; padding:1px 5px; background:rgba(255,77,79,0.2); color:#ff4d4f; border:1px solid rgba(255,77,79,0.4);">✖ 文件丢失</span>`;
+            } else if (isPreprocessed) {
+                badgeHtml = `<span class="badge" style="font-size:10px; padding:1px 5px; background:rgba(255,193,7,0.2); color:#ffc107; border:1px solid rgba(255,193,7,0.4);" title="原图未达标，经纯真原生预处理后官方二次复检通过">⚡ 预处理复检达标</span>`;
+            } else {
+                badgeHtml = `<span class="badge badge-success" style="font-size:10px; padding:1px 5px;">✔ 官方原图达标</span>`;
+            }
+            const origErrorNoteHtml = isPreprocessed && origError ? `
+                <div style="color:#ffc107; font-size:10px; line-height:1.2; margin-top:2px;">⚠️ 原图报错: ${origError}</div>
+            ` : '';
+            const missingWarningHtml = (f.file_exists === false) ? `
+                <div style="color:#ff4d4f; font-size:10px; line-height:1.3; margin-top:3px; background:rgba(255,77,79,0.1); border:1px solid rgba(255,77,79,0.25); border-radius:3px; padding:2px 4px;">
+                    ⚠️ 文件丢失，打卡时将自动跳过。建议点击下方“删除照片”后重新上传。
+                </div>
+            ` : '';
+
+            const infoBox = document.createElement('div');
+            infoBox.style.cssText = 'font-size: 11px; color: var(--text-secondary); line-height: 1.4; display:flex; flex-direction:column; gap:2px;';
+            infoBox.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+                    ${badgeHtml}
+                    <strong style="color:var(--text-primary);">${f.file_size_kb} KB</strong>
+                </div>
+                <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${f.filename}">文件: ${f.filename}</div>
+                <div>分辨率: ${f.width}×${f.height} (比值 ${f.aspect_ratio})</div>
+                <div>亮度: ${f.brightness} | 对比度: ${f.contrast}</div>
+                ${origErrorNoteHtml}
+                ${missingWarningHtml}
+                <div style="color:var(--text-muted); font-size:10px; margin-top:2px;">${f.created_at}</div>
+            `;
+
+            // 删除按钮
+            const delBtn = document.createElement('button');
+            delBtn.className = 'btn btn-danger';
+            delBtn.style.cssText = 'padding: 4px 8px; font-size: 11px; margin-top: auto;';
+            delBtn.innerText = (f.file_exists === false) ? '清理失效记录' : '删除照片';
+            delBtn.onclick = () => confirmDeleteFace(userId, f.id);
+
+            card.appendChild(imgContainer);
+            card.appendChild(infoBox);
+            card.appendChild(delBtn);
+            gridEl.appendChild(card);
+        });
+
+    } catch (err) {
+        loadingEl.style.display = 'none';
+        showToast('请求人脸数据异常: ' + err.message, 'error');
+    }
+}
+
+/**
+ * 提交人脸照片上传与质检（支持多文件）
+ * @param {Event} e 
+ */
+async function handleFaceUpload(e) {
+    e.preventDefault();
+    if (!currentFaceUserId) return;
+    if (!pendingFaceFiles || pendingFaceFiles.length === 0) {
+        showToast('请先选择或拖入照片文件', 'warning');
+        return;
+    }
+
+    const submitBtn = document.getElementById('faceUploadSubmitBtn');
+    const feedback = document.getElementById('faceUploadFeedback');
+
+    submitBtn.disabled = true;
+    submitBtn.innerText = `正在逐一质检分析 (共 ${pendingFaceFiles.length} 张)...`;
+
+    feedback.style.display = 'block';
+    feedback.style.background = 'rgba(0, 122, 255, 0.08)';
+    feedback.style.border = '1px solid rgba(0, 122, 255, 0.2)';
+    feedback.style.color = 'var(--text-primary)';
+    feedback.innerHTML = `正在对 ${pendingFaceFiles.length} 张照片进行长宽比、亮度、对比度与 K 门姿态取景检测，请稍候...`;
+
+    const formData = new FormData();
+    pendingFaceFiles.forEach(f => {
+        formData.append('files', f);
+    });
+
+    try {
+        const resp = await fetch(`/api/users/${currentFaceUserId}/faces/upload`, {
+            method: 'POST',
+            body: formData
+        });
+        const res = await resp.json();
+
+        submitBtn.disabled = false;
+        submitBtn.innerText = '立即质检并上传';
+
+        const results = res.results || [];
+        const successCount = res.success_count || 0;
+        const failedCount = res.failed_count || 0;
+
+        // 构建详细的每张结果列表
+        let resultItemsHtml = '';
+        results.forEach((item, idx) => {
+            if (item.success) {
+                const preprocessBadge = item.preprocessed ? `
+                    <span style="background:rgba(255, 193, 7, 0.2); color:#ffc107; border:1px solid rgba(255, 193, 7, 0.4); border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal; margin-left:4px;">
+                        ⚡ 纯真原生预处理复检达标
+                    </span>
+                ` : `
+                    <span style="background:rgba(40, 167, 69, 0.2); color:#28a745; border:1px solid rgba(40, 167, 69, 0.4); border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal; margin-left:4px;">
+                        ✔ 官方原图达标
+                    </span>
+                `;
+                const origErrorHtml = (item.preprocessed && item.original_error) ? `
+                    <div style="color:#ffc107; font-size:10px; margin-top:3px; margin-left:18px;">
+                        ⚠️ 原图官方报错: <strong>${item.original_error}</strong> ➔ 已执行纯真原生智能取景裁剪，经官方质量门二次严格复检通过！
+                    </div>
+                ` : '';
+                resultItemsHtml += `
+                    <div style="margin-top:4px; padding:6px 8px; background:rgba(40, 167, 69, 0.08); border:1px solid rgba(40, 167, 69, 0.2); border-radius:4px; font-size:11px;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="color:#28a745; font-weight:bold;">✔ 达标</span>
+                            <strong style="color:var(--text-primary);">${item.filename}</strong>
+                            ${preprocessBadge}
+                            <span style="margin-left:auto; color:#28a745;">已压缩至 ${item.file_size_kb} KB</span>
+                        </div>
+                        ${origErrorHtml}
+                    </div>
+                `;
+            } else {
+                const reasons = (item.reasons || []).join('； ');
+                resultItemsHtml += `
+                    <div style="margin-top:4px; padding:6px 8px; background:rgba(220, 53, 69, 0.1); border:1px solid rgba(220, 53, 69, 0.2); border-radius:4px; font-size:11px;">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span style="color:#dc3545; font-weight:bold;">✖ 未达标</span>
+                            <strong style="color:var(--text-primary);">${item.filename}</strong>
+                        </div>
+                        <div style="color:#dc3545; margin-top:2px; margin-left:16px;">原因: ${reasons}</div>
+                    </div>
+                `;
+            }
+        });
+
+        if (resp.ok && successCount > 0) {
+            feedback.style.background = failedCount === 0 ? 'rgba(40, 167, 69, 0.12)' : 'rgba(255, 193, 7, 0.12)';
+            feedback.style.border = failedCount === 0 ? '1px solid rgba(40, 167, 69, 0.3)' : '1px solid rgba(255, 193, 7, 0.3)';
+            feedback.style.color = failedCount === 0 ? '#28a745' : '#ffc107';
+
+            feedback.innerHTML = `
+                <div style="font-weight:600; margin-bottom:4px;">
+                    ${failedCount === 0 ? '🎉 全部照片质检通过并成功保存！' : `⚠️ 部分照片质检完成：成功 ${successCount} 张，未通过 ${failedCount} 张`}
+                </div>
+                ${resultItemsHtml}
+            `;
+
+            showToast(res.message || '上传处理完成', successCount > 0 ? 'success' : 'warning');
+            
+            // 从 pendingFaceFiles 中保留未通过的照片，剔除已成功入库的照片
+            const successfulFilenames = new Set(
+                results.filter(r => r.success).map(r => r.filename)
+            );
+            pendingFaceFiles = pendingFaceFiles.filter(f => !successfulFilenames.has(f.name));
+            renderPendingFaceFiles();
+
+            // 刷新卡片列表与账号表格行徽章
+            loadUserFaces(currentFaceUserId);
+        } else {
+            // 全部失败或超出配额拦截
+            feedback.style.background = 'rgba(220, 53, 69, 0.12)';
+            feedback.style.border = '1px solid rgba(220, 53, 69, 0.3)';
+            feedback.style.color = '#dc3545';
+
+            feedback.innerHTML = `
+                <div style="font-weight:600;">⚠️ ${res.message || '人脸照片质检未通过'}：</div>
+                ${resultItemsHtml}
+                <div style="margin-top:6px; font-size:11px;">请根据上述提示调整后重新上传。</div>
+            `;
+            showToast(res.message || '质检未通过', 'error');
+        }
+    } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.innerText = '立即质检并上传';
+
+        feedback.style.background = 'rgba(220, 53, 69, 0.12)';
+        feedback.style.border = '1px solid rgba(220, 53, 69, 0.3)';
+        feedback.style.color = '#dc3545';
+        feedback.innerHTML = `上传请求异常: ${err.message}`;
+        showToast('请求异常: ' + err.message, 'error');
+    }
+}
+
+/**
+ * 确认删除照片
+ * @param {number} userId 
+ * @param {number} faceId 
+ */
+function confirmDeleteFace(userId, faceId) {
+    showConfirmModal(
+        '确认删除人脸照片',
+        '确定要删除这张人脸照片吗？删除后打卡将不会再使用该照片。',
+        async () => {
+            try {
+                const resp = await fetch(`/api/users/${userId}/faces/${faceId}`, {
+                    method: 'DELETE'
+                });
+                const res = await resp.json();
+                if (res.success) {
+                    showToast('人脸照片已删除', 'success');
+                    loadUserFaces(userId);
+                } else {
+                    showToast(res.message || '删除失败', 'error');
+                }
+            } catch (err) {
+                showToast('删除请求失败: ' + err.message, 'error');
+            }
+        }
+    );
+}

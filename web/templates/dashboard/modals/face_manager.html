@@ -1,0 +1,87 @@
+    <!-- Modal: Face Manager -->
+    <div class="modal-overlay" id="faceManagerModal">
+        <div class="modal-box" style="max-width: 720px; width: 95%; max-height: 90vh; display:flex; flex-direction:column; padding: 20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 14px; flex-shrink:0;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <h2 class="panel-title" style="margin:0; font-size:18px;">
+                        人脸管理
+                        <span id="faceModalUser" style="color:var(--text-muted); font-size:14px; font-weight:normal; margin-left:6px;"></span>
+                    </h2>
+                    <span class="badge badge-neutral" id="faceCountBadge" style="font-size:12px; padding:2px 8px;">0 张</span>
+                </div>
+                <button type="button" class="btn-icon" onclick="closeModal('faceManagerModal')" style="background:transparent; border:none; cursor:pointer; color:var(--text-secondary);">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
+
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px 14px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 16px; flex-shrink:0;">
+                💡 <strong>核验说明</strong>：为保障打卡合规，请上传<strong>免冠、正脸、光照均匀、无遮挡</strong>的自拍照。系统将在上传时自动调用算法质检门禁（长宽比、亮度、对比度与 K 门姿态取景），并自动阶梯压缩至 <strong>&le; 150KB</strong> 安全体积保存。打卡时将随机选用一张已绑定的照片。
+            </div>
+
+            <input type="hidden" id="currentFaceUserId">
+
+            <!-- 列表滚动区 -->
+            <div style="flex:1; min-height:0; overflow-y:auto; margin-bottom: 16px; padding-right: 4px;">
+                <div id="faceListLoading" style="text-align:center; padding:30px; color:var(--text-secondary);">
+                    正在加载人脸数据...
+                </div>
+
+                <div id="faceEmptyState" style="display:none; text-align:center; padding:35px 20px; color:var(--text-muted); border: 1px dashed rgba(255,255,255,0.1); border-radius: 8px;">
+                    <div style="font-size:32px; margin-bottom:8px;">📷</div>
+                    <div>暂未绑定任何人脸照片</div>
+                    <div style="font-size:12px; margin-top:4px; opacity:0.8;">若该账号所属学校开启了人脸验证，请至少上传 1 张合格正面照片。</div>
+                </div>
+
+                <div id="faceCardsGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px;">
+                    <!-- 动态渲染卡片 -->
+                </div>
+            </div>
+
+            <!-- 底部上传操作区 -->
+            <div style="flex-shrink:0; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 14px;">
+                <div id="faceUploadContainer">
+                    <form id="faceUploadForm" onsubmit="handleFaceUpload(event)" style="display:flex; flex-direction:column; gap:10px;">
+                        <!-- 拖拽与点击选择区 -->
+                        <div id="faceDropZone" class="face-drop-zone" onclick="document.getElementById('faceFileInput').click()" style="border: 2px dashed rgba(255,255,255,0.15); border-radius: 8px; padding: 16px 12px; text-align: center; cursor: pointer; transition: all 0.2s; background: rgba(255,255,255,0.02);">
+                            <input type="file" id="faceFileInput" multiple accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="onFaceFilesSelected(this.files)">
+                            <div style="display:flex; flex-direction:column; align-items:center; gap:6px; pointer-events:none;">
+                                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--text-muted);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                                <div style="font-size:13px; font-weight:500; color:var(--text-primary);">
+                                    点击选择或将照片拖拽至此处
+                                </div>
+                                <div style="font-size:11px; color:var(--text-muted);">
+                                    支持同时选择或拖入多张正面免冠照 (JPG/PNG/WEBP，无数量限制)
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 已选待上传文件清单 -->
+                        <div id="faceSelectedFilesBar" style="display:none; flex-direction:column; gap:8px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:6px; padding:10px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    <span class="badge badge-info" id="selectedFilesCountBadge" style="font-size:11px;">待审核 0 张</span>
+                                    <span style="font-size:11px; color:var(--text-muted);">（可继续点击或拖入追加添加）</span>
+                                </div>
+                                <button type="button" class="btn btn-secondary" onclick="resetFaceUploadForm()" style="padding:2px 8px; font-size:11px; height:24px;">清空已选</button>
+                            </div>
+
+                            <!-- 待上传文件的独立标签列表 -->
+                            <div id="selectedFilesChipsList" style="display:flex; flex-wrap:wrap; gap:6px; max-height:90px; overflow-y:auto; padding:2px 0;">
+                                <!-- JS 动态渲染各文件标签 -->
+                            </div>
+
+                            <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                                <button type="submit" class="btn btn-primary" id="faceUploadSubmitBtn" style="padding:6px 16px; font-size:12px; width:100%;">
+                                    立即统一质检并上传
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- 质检结果与进度反馈面板 -->
+                <div id="faceUploadFeedback" style="display:none; margin-top:12px; padding:10px 14px; border-radius:6px; font-size:12px; max-height:220px; overflow-y:auto;"></div>
+            </div>
+        </div>
+    </div>
+
