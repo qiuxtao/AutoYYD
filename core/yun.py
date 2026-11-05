@@ -113,40 +113,23 @@ class YunCore:
         return m.hexdigest()
 
     @staticmethod
-    async def get_global_schools(app_edition, cipherkey, cipherkeyencrypted, md5key):
-        utc = str(int(time.time()))
-        uuid = "2211725972932675"
-        sign_data = f'platform=android&utc={utc}&uuid={uuid}&appsecret={md5key}'
-        m = hashlib.md5()
-        m.update(sign_data.encode('utf-8'))
-        sign = m.hexdigest()
-        
-        url = "http://sports.aiyyd.com:9001/api/app/schoolList"
+    async def get_global_schools(app_edition="3.6.6", cipherkey=None, cipherkeyencrypted=None, md5key=None):
+        url = "https://sports.aiyyd.com:9011/api/app/lisshtcool"
         headers = {
-            "isApp": "app",
-            "deviceId": uuid,
-            "deviceName": "Xiaomi",
-            "version": app_edition,
+            "version": app_edition or "3.6.6",
             "platform": "android",
-            "uuid": uuid,
-            "utc": utc,
-            "sign": sign,
-            "Content-Type": "application/json; charset=utf-8",
-            "Connection": "Keep-Alive",
-            "Accept-Encoding": "gzip",
+            "isApp": "app",
+            "Content-Type": "application/json",
             "User-Agent": "okhttp/3.12.0"
-        }
-        data_json = {
-            "cipherKey": cipherkeyencrypted,
-            "content": YunCore.encrypt_sm4("", b64decode(cipherkey), isBytes=False)
         }
         try:
             async with httpx.AsyncClient() as client:
-                req = await client.post(url=url, content=json.dumps(data_json), headers=headers, timeout=10)
-            infojson = json.loads(YunCore.decrypt_sm4(req.text, b64decode(cipherkey)).decode())
-            if infojson.get('code') == 200:
-                return True, infojson.get('data', [])
-            return False, "Failed to get schools"
+                req = await client.post(url=url, content="", headers=headers, timeout=10)
+            if req.status_code == 200:
+                infojson = req.json()
+                if isinstance(infojson, dict) and infojson.get('code') == 200:
+                    return True, infojson.get('data', [])
+            return False, f"Failed to get schools (HTTP {req.status_code})"
         except Exception as e:
             return False, str(e)
 
