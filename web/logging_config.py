@@ -14,10 +14,12 @@ _CONFIGURED = False
 
 def log_filter(record):
     msg = record["message"]
-    name = record["name"]
+    name = record["name"] or ""
     if "apscheduler" in name:
         return False
     if "httpx" in name or "httpcore" in name:
+        return False
+    if "multipart" in name or "urllib3" in name or "PIL" in name:
         return False
     if "/logs/stream" in msg:
         return False
@@ -68,7 +70,9 @@ def configure_logging():
         filter=log_filter,
     )
 
-    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
+    logging.basicConfig(handlers=[InterceptHandler()], level=logging.INFO, force=True)
+    for name in ("multipart", "multipart.multipart", "python_multipart", "python_multipart.multipart", "urllib3", "PIL"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "fastapi"):
         target_logger = logging.getLogger(name)
         target_logger.handlers = [InterceptHandler()]

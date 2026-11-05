@@ -400,7 +400,7 @@ async function loadUserFaces(userId) {
 }
 
 /**
- * 提交人脸照片上传与质检（支持多文件）
+ * 提交人脸照片上传与质检（逐张顺序上传，避免多图合并超过反向代理体积或超时限制）
  * @param {Event} e 
  */
 async function handleFaceUpload(e) {
@@ -413,38 +413,86 @@ async function handleFaceUpload(e) {
 
     const submitBtn = document.getElementById('faceUploadSubmitBtn');
     const feedback = document.getElementById('faceUploadFeedback');
+    const filesToUpload = [...pendingFaceFiles];
+    const totalCount = filesToUpload.length;
 
     submitBtn.disabled = true;
-    submitBtn.innerText = `正在逐一质检分析 (共 ${pendingFaceFiles.length} 张)...`;
-
     feedback.style.display = 'block';
     feedback.style.background = 'rgba(0, 122, 255, 0.08)';
     feedback.style.border = '1px solid rgba(0, 122, 255, 0.2)';
     feedback.style.color = 'var(--text-primary)';
-    feedback.innerHTML = `正在对 ${pendingFaceFiles.length} 张照片进行长宽比、亮度、对比度与 K 门姿态取景检测，请稍候...`;
 
-    const formData = new FormData();
-    pendingFaceFiles.forEach(f => {
-        formData.append('files', f);
-    });
+    const results = [];
+    let successCount = 0;
+    let failedCount = 0;
 
     try {
-        const resp = await fetch(`/api/users/${currentFaceUserId}/faces/upload`, {
-            method: 'POST',
-            body: formData
-        });
-        const res = await resp.json();
+        for (let i = 0; i < totalCount; i++) {
+            const file = filesToUpload[i];
+            submitBtn.innerText = `正在逐一质检上传 (${i + 1} / ${totalCount} 张)...`;
+            feedback.innerHTML = `正在质检第 <strong>${i + 1} / ${totalCount}</strong> 张照片 (<code>${file.name}</code>)，请稍候...`;
+
+            const formData = new FormData();
+            formData.append('files', file);
+
+            try {
+                const resp = await fetch(`/api/users/${currentFaceUserId}/faces/upload`, {
+                    method: 'POST',
+                    body: formData
+                });
+                const rawText = await resp.text();
+                let res = null;
+                try {
+                    res = JSON.parse(rawText);
+                } catch (_) {
+                    const statusHint = resp.status === 413
+                        ? '单张图片体积超出网关限制 (HTTP 413)，请压缩图片或调大 Nginx client_max_body_size'
+                        : `网关或服务端返回非 JSON 响应 (HTTP ${resp.status})`;
+                    results.push({
+                        filename: file.name,
+                        success: false,
+                        reasons: [statusHint]
+                    });
+                    failedCount++;
+                    continue;
+                }
+
+                const fileResults = res.results || [];
+                if (fileResults.length > 0) {
+                    fileResults.forEach(item => {
+                        results.push(item);
+                        if (item.success) {
+                            successCount++;
+                        } else {
+                            failedCount++;
+                        }
+                    });
+                } else if (res.success) {
+                    successCount++;
+                } else {
+                    results.push({
+                        filename: file.name,
+                        success: false,
+                        reasons: [res.message || '质检未通过']
+                    });
+                    failedCount++;
+                }
+            } catch (singleErr) {
+                results.push({
+                    filename: file.name,
+                    success: false,
+                    reasons: [`网络请求失败: ${singleErr.message}`]
+                });
+                failedCount++;
+            }
+        }
 
         submitBtn.disabled = false;
         submitBtn.innerText = '立即质检并上传';
 
-        const results = res.results || [];
-        const successCount = res.success_count || 0;
-        const failedCount = res.failed_count || 0;
-
         // 构建详细的每张结果列表
         let resultItemsHtml = '';
-        results.forEach((item, idx) => {
+        results.forEach((item) => {
             if (item.success) {
                 const preprocessBadge = item.preprocessed ? `
                     <span style="background:rgba(255, 193, 7, 0.2); color:#ffc107; border:1px solid rgba(255, 193, 7, 0.4); border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal; margin-left:4px;">
@@ -485,7 +533,9 @@ async function handleFaceUpload(e) {
             }
         });
 
-        if (resp.ok && successCount > 0) {
+        const summaryMsg = `处理完成：成功 ${successCount} 张` + (failedCount > 0 ? `，未通过 ${failedCount} 张` : '');
+
+        if (successCount > 0) {
             feedback.style.background = failedCount === 0 ? 'rgba(40, 167, 69, 0.12)' : 'rgba(255, 193, 7, 0.12)';
             feedback.style.border = failedCount === 0 ? '1px solid rgba(40, 167, 69, 0.3)' : '1px solid rgba(255, 193, 7, 0.3)';
             feedback.style.color = failedCount === 0 ? '#28a745' : '#ffc107';
@@ -497,8 +547,8 @@ async function handleFaceUpload(e) {
                 ${resultItemsHtml}
             `;
 
-            showToast(res.message || '上传处理完成', successCount > 0 ? 'success' : 'warning');
-            
+            showToast(summaryMsg, failedCount === 0 ? 'success' : 'warning');
+
             // 从 pendingFaceFiles 中保留未通过的照片，剔除已成功入库的照片
             const successfulFilenames = new Set(
                 results.filter(r => r.success).map(r => r.filename)
@@ -509,17 +559,16 @@ async function handleFaceUpload(e) {
             // 刷新卡片列表与账号表格行徽章
             loadUserFaces(currentFaceUserId);
         } else {
-            // 全部失败或超出配额拦截
             feedback.style.background = 'rgba(220, 53, 69, 0.12)';
             feedback.style.border = '1px solid rgba(220, 53, 69, 0.3)';
             feedback.style.color = '#dc3545';
 
             feedback.innerHTML = `
-                <div style="font-weight:600;">⚠️ ${res.message || '人脸照片质检未通过'}：</div>
+                <div style="font-weight:600;">⚠️ 人脸照片质检未通过：</div>
                 ${resultItemsHtml}
                 <div style="margin-top:6px; font-size:11px;">请根据上述提示调整后重新上传。</div>
             `;
-            showToast(res.message || '质检未通过', 'error');
+            showToast(summaryMsg, 'error');
         }
     } catch (err) {
         submitBtn.disabled = false;
