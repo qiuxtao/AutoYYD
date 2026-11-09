@@ -5,6 +5,7 @@
 """
 import json
 import os
+import hashlib
 import time
 import uuid
 from datetime import datetime
@@ -64,6 +65,7 @@ def get_user_faces(
             "brightness": f.brightness,
             "contrast": f.contrast,
             "is_qualified": f.is_qualified,
+            "file_hash": getattr(f, "file_hash", "") or "",
             "check_detail": detail_obj,
             "created_at": f.created_at.strftime("%Y-%m-%d %H:%M:%S") if f.created_at else "",
             "preview_url": f"/api/users/{user_id}/faces/{f.id}/preview",
@@ -106,6 +108,7 @@ async def upload_user_faces(
 
     results = []
     success_count = 0
+    duplicate_count = 0
     failed_count = 0
 
     for file in files:
@@ -114,10 +117,31 @@ async def upload_user_faces(
             results.append({
                 "filename": file.filename or "未知文件",
                 "success": False,
+                "is_duplicate": False,
                 "reasons": ["上传文件内容为空"],
                 "metrics": {}
             })
             failed_count += 1
+            continue
+
+        # 计算原始上传文件 SHA-256 哈希
+        raw_sha256 = hashlib.sha256(raw_content).hexdigest()
+
+        # 场景 A 查重：检查当前用户是否已存在完全一致的照片 (SHA-256 内容查重)
+        dup_face = db.query(models.UserFace).filter(
+            models.UserFace.user_id == user_id,
+            models.UserFace.file_hash == raw_sha256
+        ).first()
+
+        if dup_face:
+            results.append({
+                "filename": file.filename or "未知文件",
+                "success": False,
+                "is_duplicate": True,
+                "reasons": [f"该照片已存在于当前账号人脸库中（已绑定记录 #{dup_face.id}），无需重复上传"],
+                "metrics": {}
+            })
+            duplicate_count += 1
             continue
 
         # 执行实时质检门禁
@@ -126,10 +150,29 @@ async def upload_user_faces(
             results.append({
                 "filename": file.filename or "未知文件",
                 "success": False,
+                "is_duplicate": False,
                 "reasons": inspection.reasons,
                 "metrics": inspection.to_dict().get("metrics", {})
             })
             failed_count += 1
+            continue
+
+        # 场景 A 兼容查重：若原图未直接命中，再次校验经标准化安全压缩后的 SHA-256（覆盖老版本回填数据）
+        compressed_sha256 = hashlib.sha256(inspection.compressed_bytes).hexdigest()
+        dup_comp = db.query(models.UserFace).filter(
+            models.UserFace.user_id == user_id,
+            models.UserFace.file_hash == compressed_sha256
+        ).first()
+
+        if dup_comp:
+            results.append({
+                "filename": file.filename or "未知文件",
+                "success": False,
+                "is_duplicate": True,
+                "reasons": [f"该照片内容与已有记录 #{dup_comp.id} 完全一致，无需重复上传"],
+                "metrics": {}
+            })
+            duplicate_count += 1
             continue
 
         # 质检通过：存储文件
@@ -155,6 +198,7 @@ async def upload_user_faces(
             file_path=rel_save_path,
             filename=file.filename or saved_filename,
             file_size_kb=compressed_kb,
+            file_hash=raw_sha256,
             width=m.width,
             height=m.height,
             aspect_ratio=round(m.aspect_ratio, 2),
@@ -171,8 +215,10 @@ async def upload_user_faces(
         results.append({
             "filename": file.filename or saved_filename,
             "success": True,
+            "is_duplicate": False,
             "id": face_record.id,
             "file_size_kb": face_record.file_size_kb,
+            "file_hash": face_record.file_hash,
             "width": face_record.width,
             "height": face_record.height,
             "brightness": face_record.brightness,
@@ -185,23 +231,24 @@ async def upload_user_faces(
         })
         success_count += 1
 
-    msg = f"处理完成：成功 {success_count} 张"
+    msg_parts = [f"处理完成：成功 {success_count} 张"]
+    if duplicate_count > 0:
+        msg_parts.append(f"跳过重复 {duplicate_count} 张")
     if failed_count > 0:
-        msg += f"，未通过 {failed_count} 张"
+        msg_parts.append(f"未通过 {failed_count} 张")
+    msg = "，".join(msg_parts)
 
-    status_code = 200 if success_count > 0 else 400
+    status_code = 200 if (success_count > 0 or duplicate_count > 0) else 400
 
     return JSONResponse({
         "success": success_count > 0,
         "message": msg,
         "total": len(files),
         "success_count": success_count,
+        "duplicate_count": duplicate_count,
         "failed_count": failed_count,
         "results": results
     }, status_code=status_code)
-
-
-
 @router.delete("/{user_id}/faces/{face_id}")
 def delete_user_face(
     user_id: int,

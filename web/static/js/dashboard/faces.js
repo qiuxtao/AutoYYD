@@ -153,14 +153,14 @@ function onFaceFilesSelected(files) {
 /**
  * 渲染待上传文件清单与芯片标签
  */
-function renderPendingFaceFiles() {
+function renderPendingFaceFiles(hideFeedback = true) {
     const selectedBar = document.getElementById('faceSelectedFilesBar');
     const chipsList = document.getElementById('selectedFilesChipsList');
     const countBadge = document.getElementById('selectedFilesCountBadge');
     const submitBtn = document.getElementById('faceUploadSubmitBtn');
     const feedback = document.getElementById('faceUploadFeedback');
 
-    if (feedback) feedback.style.display = 'none';
+    if (hideFeedback && feedback) feedback.style.display = 'none';
 
     if (!pendingFaceFiles || pendingFaceFiles.length === 0) {
         if (selectedBar) selectedBar.style.display = 'none';
@@ -241,14 +241,16 @@ function removePendingFaceFile(idx) {
  * @param {number} userId 
  */
 async function loadUserFaces(userId) {
+    const listSection = document.getElementById('faceListSection');
     const loadingEl = document.getElementById('faceListLoading');
     const emptyEl = document.getElementById('faceEmptyState');
     const gridEl = document.getElementById('faceCardsGrid');
     const countBadge = document.getElementById('faceCountBadge');
     const uploadContainer = document.getElementById('faceUploadContainer');
 
+    if (listSection) listSection.style.display = 'block';
     loadingEl.style.display = 'block';
-    emptyEl.style.display = 'none';
+    if (emptyEl) emptyEl.style.display = 'none';
     gridEl.innerHTML = '';
 
     try {
@@ -258,6 +260,7 @@ async function loadUserFaces(userId) {
         loadingEl.style.display = 'none';
 
         if (!data.success) {
+            if (listSection) listSection.style.display = 'none';
             showToast(data.message || '加载人脸失败', 'error');
             return;
         }
@@ -283,9 +286,12 @@ async function loadUserFaces(userId) {
         uploadContainer.style.display = 'block';
 
         if (count === 0) {
-            emptyEl.style.display = 'block';
+            if (listSection) listSection.style.display = 'none';
+            if (emptyEl) emptyEl.style.display = 'block';
             return;
         }
+
+        if (listSection) listSection.style.display = 'block';
 
         // 渲染卡片
         faces.forEach(f => {
@@ -352,7 +358,7 @@ async function loadUserFaces(userId) {
             if (f.file_exists === false) {
                 badgeHtml = `<span class="badge" style="font-size:10px; padding:1px 5px; background:rgba(255,77,79,0.2); color:#ff4d4f; border:1px solid rgba(255,77,79,0.4);">✖ 文件丢失</span>`;
             } else if (isPreprocessed) {
-                badgeHtml = `<span class="badge" style="font-size:10px; padding:1px 5px; background:rgba(255,193,7,0.2); color:#ffc107; border:1px solid rgba(255,193,7,0.4);" title="原图未达标，经纯真原生预处理后官方二次复检通过">⚡ 预处理复检达标</span>`;
+                badgeHtml = `<span class="badge" style="font-size:10px; padding:1px 5px; background:rgba(255,193,7,0.2); color:#ffc107; border:1px solid rgba(255,193,7,0.4);" title="原图未达标，经智能预处理后官方二次复检通过">预处理复检达标</span>`;
             } else {
                 badgeHtml = `<span class="badge badge-success" style="font-size:10px; padding:1px 5px;">✔ 官方原图达标</span>`;
             }
@@ -496,7 +502,7 @@ async function handleFaceUpload(e) {
             if (item.success) {
                 const preprocessBadge = item.preprocessed ? `
                     <span style="background:rgba(255, 193, 7, 0.2); color:#ffc107; border:1px solid rgba(255, 193, 7, 0.4); border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal; margin-left:4px;">
-                        ⚡ 纯真原生预处理复检达标
+                        预处理复检达标
                     </span>
                 ` : `
                     <span style="background:rgba(40, 167, 69, 0.2); color:#28a745; border:1px solid rgba(40, 167, 69, 0.4); border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal; margin-left:4px;">
@@ -505,7 +511,7 @@ async function handleFaceUpload(e) {
                 `;
                 const origErrorHtml = (item.preprocessed && item.original_error) ? `
                     <div style="color:#ffc107; font-size:10px; margin-top:3px; margin-left:18px;">
-                        ⚠️ 原图官方报错: <strong>${item.original_error}</strong> ➔ 已执行纯真原生智能取景裁剪，经官方质量门二次严格复检通过！
+                        ⚠️ 原图官方报错: <strong>${item.original_error}</strong> ➔ 已执行智能安全取景裁剪，经官方质量门二次严格复检通过！
                     </div>
                 ` : '';
                 resultItemsHtml += `
@@ -517,6 +523,18 @@ async function handleFaceUpload(e) {
                             <span style="margin-left:auto; color:#28a745;">已压缩至 ${item.file_size_kb} KB</span>
                         </div>
                         ${origErrorHtml}
+                    </div>
+                `;
+            } else if (item.is_duplicate) {
+                const reasons = (item.reasons || []).join('； ');
+                resultItemsHtml += `
+                    <div style="margin-top:4px; padding:6px 8px; background:rgba(255, 193, 7, 0.1); border:1px solid rgba(255, 193, 7, 0.25); border-radius:4px; font-size:11px;">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span style="color:#ffc107; font-weight:bold;">⚠️ 重复跳过</span>
+                            <strong style="color:var(--text-primary);">${item.filename}</strong>
+                            <span style="margin-left:auto; color:var(--text-muted); font-size:10px;">SHA-256 去重拦截</span>
+                        </div>
+                        <div style="color:#ffc107; margin-top:2px; margin-left:16px;">${reasons}</div>
                     </div>
                 `;
             } else {
@@ -549,12 +567,9 @@ async function handleFaceUpload(e) {
 
             showToast(summaryMsg, failedCount === 0 ? 'success' : 'warning');
 
-            // 从 pendingFaceFiles 中保留未通过的照片，剔除已成功入库的照片
-            const successfulFilenames = new Set(
-                results.filter(r => r.success).map(r => r.filename)
-            );
-            pendingFaceFiles = pendingFaceFiles.filter(f => !successfulFilenames.has(f.name));
-            renderPendingFaceFiles();
+            // 已完成审核（无论通过或未通过），清空待审核队列并保留下方质检反馈结果
+            pendingFaceFiles = [];
+            renderPendingFaceFiles(false);
 
             // 刷新卡片列表与账号表格行徽章
             loadUserFaces(currentFaceUserId);
@@ -566,9 +581,13 @@ async function handleFaceUpload(e) {
             feedback.innerHTML = `
                 <div style="font-weight:600;">⚠️ 人脸照片质检未通过：</div>
                 ${resultItemsHtml}
-                <div style="margin-top:6px; font-size:11px;">请根据上述提示调整后重新上传。</div>
+                <div style="margin-top:6px; font-size:11px;">请更换或调整照片后重新选择上传。</div>
             `;
             showToast(summaryMsg, 'error');
+
+            // 已完成审核，清空待审核队列，避免不合格废片残留在待审核区导致下次重复上传
+            pendingFaceFiles = [];
+            renderPendingFaceFiles(false);
         }
     } catch (err) {
         submitBtn.disabled = false;

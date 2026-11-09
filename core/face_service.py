@@ -163,7 +163,7 @@ def auto_frame_face(
     box: Tuple[float, float, float, float],
     points: List[Tuple[float, float]]
 ) -> Tuple[Image.Image, Tuple[float, float, float, float], List[Tuple[float, float]]]:
-    """智能纯真原生像素预处理裁剪（严禁任何合成、假像素与边缘延展）。
+    """智能安全像素预处理裁剪（严禁任何合成、假像素与边缘延展）。
     
     当生活照由于周围背景留白过多导致人脸占宽较小（如 < 40%）时，
     在原图真实物理边界内截取出以五官中轴为核心的标准 3:4 画面。
@@ -239,7 +239,7 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
     1. 解码与 EXIF 旋转
     2. 长宽比检验
     3. 亮度与对比度校验
-    4. 人脸定位与官方取景质量门 K() 校验（原图未达标时支持纯真原生预处理 + 官方二次复检）
+    4. 人脸定位与官方取景质量门 K() 校验（原图未达标时支持智能安全预处理 + 官方二次复检）
     5. 阶梯压缩至 <= 150KB
     """
     reasons: List[str] = []
@@ -300,7 +300,7 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
         det_obj = yf.FaceDetection(box=box, points=points, score=score, space="image")
         gate_res = yf.quality_gate(img, det_obj, (w, h))
 
-        # 若原图未通过官方门禁，尝试在真实物理边界内执行纯真原生取景预处理
+        # 若原图未通过官方门禁，尝试在真实物理边界内执行智能安全取景预处理
         if not gate_res.ok:
             raw_fail_reason = gate_res.reason
             img_framed, box_framed, points_framed = auto_frame_face(img, box, points)
@@ -315,7 +315,7 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
                 if gate_framed.ok:
                     preprocessed = True
                     original_error = raw_fail_reason
-                    preprocess_note = f"原图未通过官方门禁（{raw_fail_reason}），经纯真原生智能取景预处理后复检通过"
+                    preprocess_note = f"原图未通过官方门禁（{raw_fail_reason}），经智能取景预处理后复检通过"
                     img = img_framed
                     box = box_framed
                     points = points_framed
@@ -355,7 +355,7 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
     is_ok = (len(reasons) == 0)
     if is_ok:
         if preprocessed:
-            reasons.append(f"[预处理复检达标] 原图未达标（原图报错: {original_error}），已自动进行纯真原生取景预处理，经官方取景质量门二次复检通过！")
+            reasons.append(f"[预处理复检达标] 原图未达标（原图报错: {original_error}），已自动进行智能安全取景预处理，经官方取景质量门二次复检通过！")
         else:
             reasons.append("人脸质检通过，已达标（原图直接符合官方标准）并完成安全体积压缩")
 

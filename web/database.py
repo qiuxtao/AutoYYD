@@ -65,6 +65,35 @@ def ensure_schema_compatibility():
         if "term_sync_error" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN term_sync_error TEXT DEFAULT ''"))
 
+        # 兼容 user_faces 表 file_hash 字段并自动回填存量哈希
+        face_table_info = conn.execute(text("PRAGMA table_info(user_faces)")).fetchall()
+        face_columns = {row[1] for row in face_table_info}
+        if "file_hash" not in face_columns:
+            conn.execute(text("ALTER TABLE user_faces ADD COLUMN file_hash VARCHAR(64) DEFAULT ''"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_user_faces_file_hash ON user_faces(file_hash)"))
+
+        try:
+            import hashlib
+            project_root = os.path.dirname(os.path.dirname(__file__))
+            empty_hash_faces = conn.execute(
+                text("SELECT id, file_path FROM user_faces WHERE file_hash IS NULL OR file_hash = ''")
+            ).fetchall()
+            for fid, fpath in empty_hash_faces:
+                clean_p = (fpath or "").replace("\\", "/").lstrip("/")
+                abs_p = os.path.normpath(os.path.join(project_root, "data", clean_p))
+                if os.path.isfile(abs_p):
+                    try:
+                        with open(abs_p, "rb") as fp:
+                            computed_hash = hashlib.sha256(fp.read()).hexdigest()
+                        conn.execute(
+                            text("UPDATE user_faces SET file_hash = :h WHERE id = :id"),
+                            {"h": computed_hash, "id": fid}
+                        )
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     ensure_schema_compatibility()

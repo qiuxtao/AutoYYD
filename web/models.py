@@ -62,6 +62,7 @@ class UserFace(Base):
     file_path = Column(String, nullable=False)   # 存储相对路径: faces/{user_id}/{filename}
     filename = Column(String, nullable=False)    # 原始文件名或展示名
     file_size_kb = Column(Float, default=0.0)    # 压缩后实际体积 (KB)
+    file_hash = Column(String(64), index=True, default="") # 文件内容 SHA-256 哈希去重
     width = Column(Integer, default=0)
     height = Column(Integer, default=0)
     aspect_ratio = Column(Float, default=1.0)
