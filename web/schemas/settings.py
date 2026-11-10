@@ -14,7 +14,7 @@ class SystemConfigUpdate(BaseModel):
     yun_cipherkey_encrypted: str = "BGfbsG9EkXz5KeCva8E0MisBeS6bhBEDId3VXeIuBoiBMZU0Mosv7PqKsvqxZ3PjkUlsjzh09Se629SWW45XP4TIUeXoLpYzgk5fAMbg0VNVnXuLH9xVzdHAeM+1qJrgvwwkwio85/DnrP1aArvVQrw3N4xd5tugqQ=="
     yun_md5key: str = "pie0hDSfMRINRXc7s1UIXfkE"
     yun_platform: str = "android"
-    yun_app_edition: str = "3.5.1"
+    yun_app_edition: Optional[str] = None
     yun_school_login_url: str = "appLogin"
     run_cadence_min_offset: str = "30"
     run_cadence_max_offset: str = "-150"

@@ -118,7 +118,8 @@ async def _validate_yun_sync(db, yun_username, yun_password, school_id, school_h
     if not config:
         return False
         
-    app_edition = config.yun_app_edition
+    from core.version import get_latest_app_version
+    app_edition = await get_latest_app_version(db=db)
     md5key = config.yun_md5key
     platform_str = config.yun_platform
     school_login_url = config.yun_school_login_url

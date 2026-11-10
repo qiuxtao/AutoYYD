@@ -23,7 +23,8 @@ async def get_user_terms_json(user_id: int, db: Session = Depends(get_db), _: bo
 
     school_host = getattr(user, "school_host", "")
     school_id = getattr(user, "school_id", "")
-    app_edition = config.yun_app_edition
+    from core.version import get_latest_app_version
+    app_edition = await get_latest_app_version(db=db)
     md5key = config.yun_md5key
     platform_str = config.yun_platform
     school_login_url = config.yun_school_login_url
@@ -73,7 +74,8 @@ async def get_user_history_by_term_json(user_id: int, term_value: str, token: st
 
     school_host = getattr(user, "school_host", "")
     school_id = getattr(user, "school_id", "")
-    app_edition = config.yun_app_edition
+    from core.version import get_latest_app_version
+    app_edition = await get_latest_app_version(db=db)
     md5key = config.yun_md5key
     platform_str = config.yun_platform
     
@@ -125,7 +127,8 @@ async def get_user_history_detail(user_id: int, term_value: str, run_id: str, to
 
     school_host = getattr(user, "school_host", "")
     school_id = getattr(user, "school_id", "")
-    app_edition = config.yun_app_edition
+    from core.version import get_latest_app_version
+    app_edition = await get_latest_app_version(db=db)
     md5key = config.yun_md5key
     platform_str = config.yun_platform
     

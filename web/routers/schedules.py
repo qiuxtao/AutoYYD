@@ -383,7 +383,8 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
     if not config:
         return JSONResponse({"success": False, "message": "系统配置缺失"})
 
-    app_edition = config.yun_app_edition
+    from core.version import get_latest_app_version
+    app_edition = await get_latest_app_version(db=db)
     md5key = config.yun_md5key
     platform_str = config.yun_platform
     school_login_url = config.yun_school_login_url

@@ -161,7 +161,13 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
         # 提取公共APP参数
         school_host = getattr(user, "school_host", "")
         school_id = getattr(user, "school_id", "")
-        app_edition = config.yun_app_edition
+        
+        # 每次执行任务前自动获取并同步最新版本号
+        await log_step("正在检查并获取云运动最新版本号...", "INFO")
+        from core.version import get_latest_app_version
+        app_edition = await get_latest_app_version(db=db, force_refresh=True)
+        await log_step(f"当前使用的云运动版本号: {app_edition}", "INFO")
+
         md5key = config.yun_md5key
         platform = config.yun_platform
         school_name = config.school_name if hasattr(config, "school_name") else ""

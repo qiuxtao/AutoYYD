@@ -113,10 +113,12 @@ class YunCore:
         return m.hexdigest()
 
     @staticmethod
-    async def get_global_schools(app_edition="3.6.6", cipherkey=None, cipherkeyencrypted=None, md5key=None):
+    async def get_global_schools(app_edition=None, cipherkey=None, cipherkeyencrypted=None, md5key=None):
+        from core.version import get_latest_app_version
+        resolved_version = app_edition or await get_latest_app_version()
         url = "https://sports.aiyyd.com:9011/api/app/lisshtcool"
         headers = {
-            "version": app_edition or "3.6.6",
+            "version": resolved_version,
             "platform": "android",
             "isApp": "app",
             "Content-Type": "application/json",

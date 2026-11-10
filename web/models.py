@@ -166,7 +166,7 @@ class SystemConfig(Base):
     yun_cipherkey_encrypted = Column(String, default="BGfbsG9EkXz5KeCva8E0MisBeS6bhBEDId3VXeIuBoiBMZU0Mosv7PqKsvqxZ3PjkUlsjzh09Se629SWW45XP4TIUeXoLpYzgk5fAMbg0VNVnXuLH9xVzdHAeM+1qJrgvwwkwio85/DnrP1aArvVQrw3N4xd5tugqQ==")
     yun_md5key = Column(String, default="pie0hDSfMRINRXc7s1UIXfkE")
     yun_platform = Column(String, default="android")
-    yun_app_edition = Column(String, default="3.5.1")
+    yun_app_edition = Column(String, nullable=True)
     yun_school_login_url = Column(String, default="appLogin")
     
     # [Run]
@@ -212,7 +212,8 @@ def get_or_create_system_config(db):
         config.yun_platform = "android"
         dirty = True
     if not config.yun_app_edition or not config.yun_app_edition.strip():
-        config.yun_app_edition = "3.5.1"
+        from core.version import get_latest_app_version_sync
+        config.yun_app_edition = get_latest_app_version_sync()
         dirty = True
     if not config.yun_school_login_url or not config.yun_school_login_url.strip():
         config.yun_school_login_url = "appLogin"

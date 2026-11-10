@@ -44,7 +44,8 @@ async def load_schools_cache(db: Session, force_refresh: bool = False) -> List[D
     # 1. 尝试从云运动官方接口实时获取
     config = models.get_or_create_system_config(db)
     if config:
-        app_edition = config.yun_app_edition
+        from core.version import get_latest_app_version
+        app_edition = await get_latest_app_version(db=db)
         cipherkey = config.yun_cipherkey
         cipherkeyencrypted = config.yun_cipherkey_encrypted
         md5key = config.yun_md5key

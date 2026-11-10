@@ -56,7 +56,8 @@ async def save_settings(data: SystemConfigUpdate, db: Session = Depends(get_db),
     config.yun_cipherkey_encrypted = data.yun_cipherkey_encrypted
     config.yun_md5key = data.yun_md5key
     config.yun_platform = data.yun_platform
-    config.yun_app_edition = data.yun_app_edition
+    if data.yun_app_edition is not None:
+        config.yun_app_edition = data.yun_app_edition
     config.yun_school_login_url = data.yun_school_login_url
     
     # Run
