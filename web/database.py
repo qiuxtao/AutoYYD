@@ -25,6 +25,10 @@ def ensure_schema_compatibility():
         columns = {row[1] for row in table_info}
         if "run_coord_drift_meters" not in columns:
             conn.execute(text("ALTER TABLE system_configs ADD COLUMN run_coord_drift_meters FLOAT DEFAULT 3.0"))
+        if "qq_bot_app_id" not in columns:
+            conn.execute(text("ALTER TABLE system_configs ADD COLUMN qq_bot_app_id VARCHAR DEFAULT ''"))
+        if "qq_bot_app_secret" not in columns:
+            conn.execute(text("ALTER TABLE system_configs ADD COLUMN qq_bot_app_secret VARCHAR DEFAULT ''"))
             
         # 兼容 schedules 表
         sched_table_info = conn.execute(text("PRAGMA table_info(schedules)")).fetchall()

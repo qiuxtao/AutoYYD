@@ -3,7 +3,7 @@
             <div class="glass-panel">
                 <div class="panel-header">
                     <h2 class="panel-title">消息推送管理</h2>
-                    <button class="btn btn-primary" onclick="openModal('pushGroupModal')">
+                    <button class="btn btn-primary" onclick="openAddPushGroup()">
                         新增消息推送组
                     </button>
                 </div>
@@ -12,7 +12,7 @@
                         <thead>
                             <tr>
                                 <th>标识名称</th>
-                                <th>目标账号/群号</th>
+                                <th>目标 OpenID / ChatID</th>
                                 <th>推送类型</th>
                                 <th>绑定账户数</th>
                                 <th>操作</th>
@@ -22,10 +22,10 @@
                             {% for pg in push_groups %}
                             <tr>
                                 <td data-label="标识名称"><strong>{{ pg.name }}</strong></td>
-                                <td data-label="目标账号">{{ pg.qq_number }}</td>
+                                <td data-label="目标标识">{{ pg.qq_number }}</td>
                                 <td data-label="推送类型">
                                     <span class="badge badge-neutral">
-                                        {{ '私聊' if pg.qq_notify_type == 'private' else ('Telegram' if pg.qq_notify_type == 'tgbot' else '群聊') }}
+                                        {{ 'QQ 机器人私聊' if pg.qq_notify_type == 'private' else ('Telegram 机器人' if pg.qq_notify_type == 'tgbot' else 'QQ 机器人群聊') }}
                                     </span>
                                 </td>
                                 <td data-label="绑定账户数">

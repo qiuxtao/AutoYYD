@@ -151,8 +151,9 @@ class SystemConfig(Base):
     web_admin_username = Column(String, default="admin")
     web_admin_password = Column(String, default="admin")
     
-    # [QQBot]
-    qq_bot_access_token = Column(String, default="")
+    # [QQBot] (接入QQ开放平台机器人 OpenAPI)
+    qq_bot_app_id = Column(String, default="")
+    qq_bot_app_secret = Column(String, default="")
     
     # [TGBot]
     tg_bot_token = Column(String, default="")

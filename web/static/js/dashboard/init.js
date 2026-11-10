@@ -27,18 +27,32 @@
                 }
             } catch(e) { console.error("加载学校列表失败:", e); }
 
-            // 初始化“推送组”类型选择 ModernSelect
+            // 初始化“推送组”类型选择 ModernSelect，支持切换时联动下方目标描述
             new ModernSelect('pg_notify_type_modern', {
                 data: [
-                    { id: 'private', name: '私聊 (个人QQ)' },
-                    { id: 'group', name: '群聊 (QQ群号)' },
+                    { id: 'group', name: 'QQ 机器人群聊' },
+                    { id: 'private', name: 'QQ 机器人私聊' },
                     { id: 'tgbot', name: 'Telegram 机器人' }
                 ],
                 originalSelect: document.getElementById('pg_qq_notify_type'),
                 placeholder: '请选择推送类型...',
                 enableSearch: false,
-                fullScreenMobile: false
+                fullScreenMobile: false,
+                onSelect: (id) => {
+                    if (typeof updatePushTargetUI === 'function') {
+                        updatePushTargetUI(id);
+                    }
+                }
             });
+
+            const typeSelect = document.getElementById('pg_qq_notify_type');
+            if (typeSelect) {
+                typeSelect.addEventListener('change', (e) => {
+                    if (typeof updatePushTargetUI === 'function') {
+                        updatePushTargetUI(e.target.value);
+                    }
+                });
+            }
 
             initSettingsForm();
             initMobileTabMenu();

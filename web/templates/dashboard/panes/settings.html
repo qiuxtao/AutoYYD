@@ -1,157 +1,148 @@
-        <!-- Tab: Settings -->
-        <div id="tab-pane-settings" class="tab-pane">
-            <form id="settingsForm">
-                <div class="settings-grid">
-                    <!-- Section: Web Admin -->
-                    <div class="glass-panel">
-                        <div class="panel-header">
-                            <h2 class="panel-title">Web 后台管理员</h2>
-                        </div>
-                        <div class="setting-item">
-                            <label>管理员用户名</label>
-                            <div class="description">登录控制台时使用的用户名</div>
-                            <input type="text" name="web_admin_username" value="{{ config.web_admin_username }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>管理员密码</label>
-                            <div class="description">登录控制台时使用的密码，建议定期修改</div>
-                            <input type="password" name="web_admin_password" value="{{ config.web_admin_password }}">
-                        </div>
+<!-- Tab: Settings -->
+<div id="tab-pane-settings" class="tab-pane">
+    <form id="settingsForm">
+        <div class="settings-grid">
+            <!-- Left Column: Web Admin & Yun Advanced -->
+            <div class="settings-column">
+                <!-- Section: Web Admin -->
+                <div class="glass-panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Web 后台管理员</h2>
                     </div>
-
-                    <!-- Section: Push Notifications -->
-                    <div class="glass-panel">
-                        <div class="panel-header">
-                            <h2 class="panel-title">消息推送设置</h2>
-                        </div>
-                        <div class="setting-item">
-                            <label>QQ Bot Access Token</label>
-                            <div class="description">OneBot 反向 WebSocket 连接校验令牌，支持 Authorization: Bearer 或 access_token，留空则不校验</div>
-                            <input type="text" name="qq_bot_access_token" value="{{ config.qq_bot_access_token }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Telegram Bot Token</label>
-                            <div class="description">从 @BotFather 获取的 Bot API 令牌</div>
-                            <input type="text" name="tg_bot_token" value="{{ config.tg_bot_token }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Telegram 代理地址</label>
-                            <div class="description">支持带账号密码的代理，例如 socks5://user:pass@127.0.0.1:1080</div>
-                            <input type="text" name="tg_bot_proxy" value="{{ config.tg_bot_proxy }}">
-                        </div>
+                    <div class="setting-item">
+                        <label>管理员用户名</label>
+                        <div class="description">登录控制台时使用的用户名</div>
+                        <input type="text" name="web_admin_username" value="{{ config.web_admin_username }}">
                     </div>
-
-                    <!-- Section: Run Parameters -->
-                    <div class="glass-panel">
-                        <div class="panel-header">
-                            <h2 class="panel-title">跑步核心参数</h2>
-                        </div>
-
-                        <div class="setting-item">
-                            <label>步频范围 - 最小偏移</label>
-                            <div class="description">步频生成的最小基准偏移量，通常为正数</div>
-                            <input type="text" name="run_cadence_min_offset" placeholder="留空默认: 30" value="{{ config.run_cadence_min_offset }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>步频范围 - 最大偏移</label>
-                            <div class="description">步频生成的最大基准偏移量，通常为负数</div>
-                            <input type="text" name="run_cadence_max_offset" placeholder="留空默认: -150" value="{{ config.run_cadence_max_offset }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>坐标分割点数</label>
-                            <div class="description">每公里路径分割成多少个坐标点上报</div>
-                            <input type="number" name="run_split_count" placeholder="留空默认: 10" value="{{ config.run_split_count }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>平均步幅 (m)</label>
-                            <div class="description">每个步伐的平均跨度</div>
-                            <input type="text" name="run_strides" placeholder="留空默认: 0.8" value="{{ config.run_strides }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>坐标随机偏移幅度 (m)</label>
-                            <div class="description">开启坐标随机偏移后，每次运行会沿路线两侧生成平滑偏移，默认 3 米</div>
-                            <input type="number" name="run_coord_drift_meters" min="0" max="15" step="0.1" placeholder="默认: 3" value="{{ config.run_coord_drift_meters }}">
-                        </div>
-                        <div class="setting-toggle-list">
-                            <div class="setting-toggle-row">
-                                <div class="setting-toggle-copy">
-                                    <div class="setting-toggle-title">启用坐标随机偏移 <span>默认开启</span></div>
-                                    <div class="setting-toggle-desc">每次运行沿路线两侧生成平滑随机偏移，不改变记录里程</div>
-                                </div>
-                                <label class="switch" aria-label="启用坐标随机偏移">
-                                    <input type="checkbox" name="run_enable_coord_drift" {% if config.run_enable_coord_drift %}checked{% endif %}>
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                            <div class="setting-toggle-row">
-                                <div class="setting-toggle-copy">
-                                    <div class="setting-toggle-title">启用耗时随机波动 <span>默认开启</span></div>
-                                    <div class="setting-toggle-desc">总耗时及配速产生 ±5% 的随机变化</div>
-                                </div>
-                                <label class="switch" aria-label="启用耗时随机波动">
-                                    <input type="checkbox" name="run_enable_duration_random" {% if config.run_enable_duration_random %}checked{% endif %}>
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                            <div class="setting-toggle-row">
-                                <div class="setting-toggle-copy">
-                                    <div class="setting-toggle-title">启用步频随机波动 <span>默认开启</span></div>
-                                    <div class="setting-toggle-desc">步频产生独立随机波动</div>
-                                </div>
-                                <label class="switch" aria-label="启用步频随机波动">
-                                    <input type="checkbox" name="run_enable_cadence_random" {% if config.run_enable_cadence_random %}checked{% endif %}>
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Section: Yun (Advanced) -->
-                    <div class="glass-panel">
-                        <div class="panel-header">
-                            <h2 class="panel-title">云运动加解密</h2>
-                        </div>
-                        <div class="setting-item">
-                            <label>Public Key</label>
-                            <input type="text" name="yun_public_key" value="{{ config.yun_public_key }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Private Key</label>
-                            <input type="text" name="yun_private_key" value="{{ config.yun_private_key }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Cipher Key (AES)</label>
-                            <input type="text" name="yun_cipherkey" value="{{ config.yun_cipherkey }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Cipher Key Encrypted</label>
-                            <input type="text" name="yun_cipherkey_encrypted" value="{{ config.yun_cipherkey_encrypted }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>MD5 Key</label>
-                            <input type="text" name="yun_md5key" value="{{ config.yun_md5key }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Platform</label>
-                            <input type="text" name="yun_platform" value="{{ config.yun_platform }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>App Edition</label>
-                            <input type="text" name="yun_app_edition" value="{{ config.yun_app_edition }}">
-                        </div>
-                        <div class="setting-item">
-                            <label>Login URL</label>
-                            <input type="text" name="yun_school_login_url" value="{{ config.yun_school_login_url }}">
-                        </div>
+                    <div class="setting-item">
+                        <label>管理员密码</label>
+                        <div class="description">登录控制台时使用的密码，建议定期修改</div>
+                        <input type="password" name="web_admin_password" value="{{ config.web_admin_password }}">
                     </div>
                 </div>
 
-                <div class="settings-save-bar">
-                    <div class="settings-save-copy">
-                        <div class="settings-save-title">保存设置</div>
-                        <div class="settings-save-status" id="settingsSaveStatus">修改后点击保存，部分改动可能需要重启服务生效。</div>
+                <!-- Section: Yun (Advanced) -->
+                <div class="glass-panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">云运动加解密</h2>
                     </div>
-                    <button type="submit" class="btn btn-primary settings-save-button" id="settingsSubmitBtn">保存设置</button>
+                    <div class="setting-item">
+                        <label>Public Key</label>
+                        <input type="text" name="yun_public_key" value="{{ config.yun_public_key }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>Private Key</label>
+                        <input type="text" name="yun_private_key" value="{{ config.yun_private_key }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>Cipher Key (AES)</label>
+                        <input type="text" name="yun_cipherkey" value="{{ config.yun_cipherkey }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>Cipher Key Encrypted</label>
+                        <input type="text" name="yun_cipherkey_encrypted" value="{{ config.yun_cipherkey_encrypted }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>MD5 Key</label>
+                        <input type="text" name="yun_md5key" value="{{ config.yun_md5key }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>Platform</label>
+                        <input type="text" name="yun_platform" value="{{ config.yun_platform }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>App Edition</label>
+                        <input type="text" name="yun_app_edition" value="{{ config.yun_app_edition }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>Login URL</label>
+                        <input type="text" name="yun_school_login_url" value="{{ config.yun_school_login_url }}">
+                    </div>
                 </div>
-            </form>
-        </div> <!-- End Tab Settings -->
+            </div>
+
+            <!-- Right Column: Run Parameters -->
+            <div class="settings-column">
+                <!-- Section: Run Parameters -->
+                <div class="glass-panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">跑步核心参数</h2>
+                    </div>
+
+                    <div class="setting-item">
+                        <label>步频范围 - 最小偏移</label>
+                        <div class="description">步频生成的最小基准偏移量，通常为正数</div>
+                        <input type="text" name="run_cadence_min_offset" placeholder="留空默认: 30"
+                            value="{{ config.run_cadence_min_offset }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>步频范围 - 最大偏移</label>
+                        <div class="description">步频生成的最大基准偏移量，通常为负数</div>
+                        <input type="text" name="run_cadence_max_offset" placeholder="留空默认: -150"
+                            value="{{ config.run_cadence_max_offset }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>坐标分割点数</label>
+                        <div class="description">每公里路径分割成多少个坐标点上报</div>
+                        <input type="number" name="run_split_count" placeholder="留空默认: 10"
+                            value="{{ config.run_split_count }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>平均步幅 (m)</label>
+                        <div class="description">每个步伐的平均跨度</div>
+                        <input type="text" name="run_strides" placeholder="留空默认: 0.8" value="{{ config.run_strides }}">
+                    </div>
+                    <div class="setting-item">
+                        <label>坐标随机偏移幅度 (m)</label>
+                        <div class="description">开启坐标随机偏移后，每次运行会沿路线两侧生成平滑偏移，默认 3 米</div>
+                        <input type="number" name="run_coord_drift_meters" min="0" max="15" step="0.1" placeholder="默认: 3"
+                            value="{{ config.run_coord_drift_meters }}">
+                    </div>
+                    <div class="setting-toggle-list">
+                        <div class="setting-toggle-row">
+                            <div class="setting-toggle-copy">
+                                <div class="setting-toggle-title">启用坐标随机偏移 <span>默认开启</span></div>
+                                <div class="setting-toggle-desc">每次运行沿路线两侧生成平滑随机偏移，不改变记录里程</div>
+                            </div>
+                            <label class="switch" aria-label="启用坐标随机偏移">
+                                <input type="checkbox" name="run_enable_coord_drift" {% if config.run_enable_coord_drift
+                                    %}checked{% endif %}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-toggle-row">
+                            <div class="setting-toggle-copy">
+                                <div class="setting-toggle-title">启用耗时随机波动 <span>默认开启</span></div>
+                                <div class="setting-toggle-desc">总耗时及配速产生 ±5% 的随机变化</div>
+                            </div>
+                            <label class="switch" aria-label="启用耗时随机波动">
+                                <input type="checkbox" name="run_enable_duration_random" {% if
+                                    config.run_enable_duration_random %}checked{% endif %}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div class="setting-toggle-row">
+                            <div class="setting-toggle-copy">
+                                <div class="setting-toggle-title">启用步频随机波动 <span>默认开启</span></div>
+                                <div class="setting-toggle-desc">步频产生独立随机波动</div>
+                            </div>
+                            <label class="switch" aria-label="启用步频随机波动">
+                                <input type="checkbox" name="run_enable_cadence_random" {% if
+                                    config.run_enable_cadence_random %}checked{% endif %}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-save-bar">
+            <div class="settings-save-copy">
+                <div class="settings-save-title">保存设置</div>
+                <div class="settings-save-status" id="settingsSaveStatus">修改后点击保存，部分改动可能需要重启服务生效。</div>
+            </div>
+            <button type="submit" class="btn btn-primary settings-save-button" id="settingsSubmitBtn">保存设置</button>
+        </div>
+    </form>
+</div> <!-- End Tab Settings -->

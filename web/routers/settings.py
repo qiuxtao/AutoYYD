@@ -37,12 +37,17 @@ async def save_settings(data: SystemConfigUpdate, db: Session = Depends(get_db),
     config.web_admin_username = data.web_admin_username
     config.web_admin_password = data.web_admin_password
     
-    # QQBot
-    config.qq_bot_access_token = data.qq_bot_access_token
+    # QQBot (接入QQ开放平台机器人)
+    if data.qq_bot_app_id is not None:
+        config.qq_bot_app_id = (data.qq_bot_app_id or "").strip()
+    if data.qq_bot_app_secret is not None:
+        config.qq_bot_app_secret = (data.qq_bot_app_secret or "").strip()
     
     # TGBot
-    config.tg_bot_token = data.tg_bot_token
-    config.tg_bot_proxy = data.tg_bot_proxy
+    if data.tg_bot_token is not None:
+        config.tg_bot_token = (data.tg_bot_token or "").strip()
+    if data.tg_bot_proxy is not None:
+        config.tg_bot_proxy = (data.tg_bot_proxy or "").strip()
     
     # Yun
     config.yun_public_key = data.yun_public_key

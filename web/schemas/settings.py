@@ -1,11 +1,13 @@
+from typing import Optional
 from pydantic import BaseModel
 
 class SystemConfigUpdate(BaseModel):
     web_admin_username: str = "admin"
     web_admin_password: str = "admin"
-    qq_bot_access_token: str = ""
-    tg_bot_token: str = ""
-    tg_bot_proxy: str = ""
+    qq_bot_app_id: Optional[str] = None
+    qq_bot_app_secret: Optional[str] = None
+    tg_bot_token: Optional[str] = None
+    tg_bot_proxy: Optional[str] = None
     yun_public_key: str = "BDdKFsuBf51UObke1pEgfER17biBg/5r8slqE4s8oOa8lVesWgIUxsRc+AmZ72GcuJ56f7avnyJe3CJY4n00LU4="
     yun_private_key: str = "P3s0+rMuY4Nt5cUWuOCjMhDzVNdom+W0RvdV6ngM+/E="
     yun_cipherkey: str = "JXhWGZjmhhXN+nt8nLpNxA=="
