@@ -75,9 +75,10 @@ async def edit_schedule_group(
             s.run_days = run_days_str
             s.random_delay_minutes = random_delay_minutes
             s.target_run_count = target_run_count
-            if not s.is_active or s.last_run_status == "已达标":
-                s.is_active = True
-                if s.last_run_status == "已达标":
+            if s.last_run_status == "已达标":
+                current_qualified = (getattr(s.user, "current_qualified_runs", 0) or 0) if s.user else 0
+                if target_run_count == 0 or target_run_count > current_qualified:
+                    s.is_active = True
                     s.last_run_status = "Pending"
             
     for uid in new_user_ids - existing_user_ids:
