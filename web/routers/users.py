@@ -2,15 +2,40 @@ import random
 
 from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from jobs.daily_quota import account_daily_limit, account_key
+from core.cloud_accounts import CLOUD_ACCOUNT_DUPLICATE, cloud_account_key
+from jobs.daily_quota import account_bindings, account_daily_limit, account_key
 from web import models
 from web.database import get_db
 from web.dependencies import check_admin
 from web.routers import schools
 
 router = APIRouter()
+
+
+def _duplicate_account_error(db: Session, account: tuple[str, str]) -> JSONResponse | None:
+    bindings = account_bindings(db, account)
+    if bindings:
+        return JSONResponse({
+            "success": False, "message": f"该云运动账号已绑定到「{bindings[0].username}」，请编辑已有账号。",
+        })
+    return None
+
+
+def _commit_user(db: Session, account: tuple[str, str]) -> JSONResponse:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if str(exc.orig) != CLOUD_ACCOUNT_DUPLICATE:
+            raise
+        return _duplicate_account_error(db, account) or JSONResponse({
+            "success": False, "message": "该云运动账号已绑定到其他用户。",
+        })
+    return JSONResponse({"success": True})
+
 
 @router.post("/users/add")
 async def add_user(
@@ -22,16 +47,18 @@ async def add_user(
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
-    device_id = str(random.randint(1000000000000000, 9999999999999999))
-    uuid_str = device_id
-    
+    account = cloud_account_key(school_id, yun_username)
+    school_id, yun_username = account
     if not school_id:
-        from fastapi.responses import JSONResponse
         return JSONResponse({"success": False, "message": "请先选择学校！"})
-    
+    if not yun_username:
+        return JSONResponse({"success": False, "message": "请填写云运动学号！"})
+    duplicate = _duplicate_account_error(db, account)
+    if duplicate:
+        return duplicate
+
     existing_user = db.query(models.User).filter(models.User.username == username).first()
     if existing_user:
-        from fastapi.responses import JSONResponse
         return JSONResponse({"success": False, "message": f"系统用户名 '{username}' 已被占用，请更换！"})
     
     school_name = "未知学校"
@@ -45,9 +72,9 @@ async def add_user(
 
     # 强制校验
     if not await _validate_yun_sync(db, yun_username, yun_password, school_id, school_host):
-        from fastapi.responses import JSONResponse
         return JSONResponse({"success": False, "message": "【强制校验失败】账号或密码错误，或服务器网络异常。"})
 
+    device_id = str(random.randint(1000000000000000, 9999999999999999))
     new_user = models.User(
         username=username,
         yun_username=yun_username,
@@ -58,13 +85,11 @@ async def add_user(
         daily_run_limit=daily_run_limit,
         device_id=device_id,
         device_name="Xiaomi",
-        uuid=uuid_str,
+        uuid=device_id,
         sys_edition="14"
     )
     db.add(new_user)
-    db.commit()
-    from fastapi.responses import JSONResponse
-    return JSONResponse({"success": True})
+    return _commit_user(db, account)
 
 @router.post("/users/edit")
 async def edit_user(
@@ -79,14 +104,22 @@ async def edit_user(
 ):
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if user:
+        account = cloud_account_key(school_id, yun_username)
+        school_id, yun_username = account
         if not school_id:
-            from fastapi.responses import JSONResponse
             return JSONResponse({"success": False, "message": "请选择学校！"})
+        if not yun_username:
+            return JSONResponse({"success": False, "message": "请填写云运动学号！"})
+
+        account_changed = account != account_key(user)
+        if account_changed:
+            duplicate = _duplicate_account_error(db, account)
+            if duplicate:
+                return duplicate
 
         if username != user.username:
             existing_user = db.query(models.User).filter(models.User.username == username).first()
             if existing_user:
-                from fastapi.responses import JSONResponse
                 return JSONResponse({"success": False, "message": f"系统用户名 '{username}' 已被占用，请更换！"})
 
         school_name = "未知学校"
@@ -101,10 +134,8 @@ async def edit_user(
         # 强制校验
         pwd_to_check = yun_password if yun_password else user.yun_password
         if not await _validate_yun_sync(db, yun_username, pwd_to_check, school_id, school_host):
-            from fastapi.responses import JSONResponse
             return JSONResponse({"success": False, "message": "【强制校验失败】账号或密码错误，或服务器网络异常。"})
             
-        previous_account = account_key(user)
         user.username = username
         user.yun_username = yun_username
         user.school_id = school_id
@@ -112,7 +143,7 @@ async def edit_user(
         user.school_name = school_name
         if daily_run_limit is not None:
             user.daily_run_limit = daily_run_limit
-        if account_key(user) != previous_account:
+        if account_changed:
             user.term_qualified_minutes = None
             user.term_runs_updated_at = None
             user.current_term_name = ""
@@ -123,8 +154,7 @@ async def edit_user(
         if yun_password:
             user.yun_password = yun_password
             
-        db.commit()
-    from fastapi.responses import JSONResponse
+        return _commit_user(db, account)
     return JSONResponse({"success": True})
 
 async def _validate_yun_sync(db, yun_username, yun_password, school_id, school_host):
@@ -155,18 +185,17 @@ async def _validate_yun_sync(db, yun_username, yun_password, school_id, school_h
 async def validate_user_credentials(
     yun_username: str = Form(...),
     yun_password: str = Form(...),
-    school_id = Form(""),
+    school_id: str = Form(""),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
     """在添加/编辑用户前，实时验证云运动学号密码是否能正常登录"""
-    import time as _time
-    from fastapi.responses import JSONResponse
-    
+    school_id, yun_username = cloud_account_key(school_id, yun_username)
     if not school_id:
         return JSONResponse({"success": False, "message": "请先选择所属学校"})
+    if not yun_username:
+        return JSONResponse({"success": False, "message": "请填写云运动学号！"})
     
-    school_name = "未知学校"
     school_host = ""
     await schools.load_schools_cache(db)
     for s in schools.GLOBAL_SCHOOLS_CACHE:

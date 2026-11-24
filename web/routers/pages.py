@@ -1,3 +1,5 @@
+from collections import Counter
+
 from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -8,6 +10,7 @@ import os
 from web.database import get_db
 from web import models
 from web.dependencies import check_admin
+from core.cloud_accounts import cloud_account_key
 from core.security import create_access_token
 
 router = APIRouter()
@@ -44,6 +47,8 @@ _APP_VER = str(int(_time.time()))
 @router.get("/", response_class=HTMLResponse)
 async def read_dashboard(request: Request, db: Session = Depends(get_db), _: bool = Depends(check_admin)):
     users = db.query(models.User).all()
+    account_keys = {user.id: cloud_account_key(user.school_id, user.yun_username) for user in users}
+    binding_counts = Counter(key for key in account_keys.values() if all(key))
     schedules = db.query(models.Schedule).all()
     logs = db.query(models.RunLog).order_by(models.RunLog.id.desc()).limit(20).all()
     push_groups = db.query(models.PushGroup).all()
@@ -51,6 +56,7 @@ async def read_dashboard(request: Request, db: Session = Depends(get_db), _: boo
     return templates.TemplateResponse("dashboard.html", {
         "request": request, 
         "users": users,
+        "duplicate_cloud_user_ids": {user_id for user_id, key in account_keys.items() if binding_counts[key] > 1},
         "schedules": schedules,
         "logs": logs,
         "push_groups": push_groups,

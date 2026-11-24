@@ -1,6 +1,5 @@
 from collections.abc import Iterable
 from datetime import date, datetime
-from string import whitespace
 from uuid import uuid4
 
 import pytz
@@ -8,10 +7,10 @@ from sqlalchemy import delete, func, literal, select, union_all, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from core.cloud_accounts import ACCOUNT_WHITESPACE, cloud_account_key
 from web.models import DailyAutoRun, DailyQualifiedRun, User
 
 SHANGHAI_TZ = pytz.timezone("Asia/Shanghai")
-ACCOUNT_WHITESPACE = whitespace + "\u3000"
 
 
 def business_now() -> datetime:
@@ -19,7 +18,7 @@ def business_now() -> datetime:
 
 
 def account_key(user: User) -> tuple[str, str]:
-    return (user.school_id or "").strip(ACCOUNT_WHITESPACE), (user.yun_username or "").strip(ACCOUNT_WHITESPACE)
+    return cloud_account_key(user.school_id, user.yun_username)
 
 
 def _normalized_account_columns():
@@ -31,7 +30,9 @@ def _normalized_account_columns():
 
 def account_bindings(db: Session, account: tuple[str, str]) -> list[User]:
     school_id, username = _normalized_account_columns()
-    return list(db.scalars(select(User).where(school_id == account[0], username == account[1])))
+    return list(db.scalars(
+        select(User).where(school_id == account[0], username == account[1]).order_by(User.id)
+    ))
 
 
 def account_daily_limit(db: Session, account: tuple[str, str]) -> int:

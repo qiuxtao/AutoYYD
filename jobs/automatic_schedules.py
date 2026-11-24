@@ -3,9 +3,10 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 
+from core.cloud_accounts import ACCOUNT_WHITESPACE
 from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
 from core.yun import RUN_END_FIELDS, YunCore
-from jobs.daily_quota import ACCOUNT_WHITESPACE, account_key, get_day, release_day, sync_qualified_records
+from jobs.daily_quota import account_key, get_day, release_day, sync_qualified_records
 from web.models import Schedule, User
 
 

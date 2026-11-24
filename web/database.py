@@ -5,6 +5,7 @@ from dataclasses import asdict
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from core.cloud_accounts import ACCOUNT_WHITESPACE, CLOUD_ACCOUNT_DUPLICATE
 from core.task_periods import parse_task_periods
 from web.models import Base
 
@@ -26,6 +27,54 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def _sql_cloud_account(row=""):
+    trim_characters = ", ".join(str(ord(character)) for character in ACCOUNT_WHITESPACE)
+    return tuple(
+        f"trim(coalesce({row}{column}, ''), char({trim_characters}))"
+        for column in ("school_id", "yun_username")
+    )
+
+
+def _install_cloud_account_guards(conn):
+    school, username = _sql_cloud_account()
+    new_school, new_username = _sql_cloud_account("NEW.")
+    old_school, old_username = _sql_cloud_account("OLD.")
+    conn.execute(text(f"""
+        CREATE TRIGGER IF NOT EXISTS users_cloud_account_insert
+        BEFORE INSERT ON users
+        WHEN {new_school} <> '' AND {new_username} <> ''
+        BEGIN
+            SELECT RAISE(ABORT, '{CLOUD_ACCOUNT_DUPLICATE}') WHERE EXISTS (
+                SELECT 1 FROM users WHERE {school} = {new_school} AND {username} = {new_username}
+            );
+        END
+    """))
+
+    conn.execute(text(f"""
+        CREATE TRIGGER IF NOT EXISTS users_cloud_account_update
+        BEFORE UPDATE OF school_id, yun_username ON users
+        WHEN {new_school} <> '' AND {new_username} <> ''
+            AND ({new_school} <> {old_school} OR {new_username} <> {old_username})
+        BEGIN
+            SELECT RAISE(ABORT, '{CLOUD_ACCOUNT_DUPLICATE}') WHERE EXISTS (
+                SELECT 1 FROM users
+                WHERE {school} = {new_school} AND {username} = {new_username} AND id <> OLD.id
+            );
+        END
+    """))
+
+    complete_binding = f"{school} <> '' AND {username} <> ''"
+    duplicate = conn.execute(text(f"""
+        SELECT 1 FROM users WHERE {complete_binding}
+        GROUP BY {school}, {username} HAVING count(*) > 1 LIMIT 1
+    """)).first()
+    if duplicate is None:
+        conn.execute(text(f"""
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_users_cloud_account_key ON users ({school}, {username})
+            WHERE {complete_binding}
+        """))
 
 
 def _legacy_custom_period(trigger, category, target):
@@ -157,6 +206,8 @@ def ensure_schema_compatibility():
             conn.execute(text("ALTER TABLE users ADD COLUMN term_sync_status VARCHAR DEFAULT 'success'"))
         if "term_sync_error" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN term_sync_error TEXT DEFAULT ''"))
+        if {"school_id", "yun_username"}.issubset(user_columns):
+            _install_cloud_account_guards(conn)
 
         _migrate_legacy_schedule_periods(conn, sched_columns, user_columns)
 

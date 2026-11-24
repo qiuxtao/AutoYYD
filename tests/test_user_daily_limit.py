@@ -7,17 +7,32 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from web import database
 from web.database import get_db
 from web.dependencies import check_admin
-from web.models import Base, User
+from web.models import Base, SystemConfig, User
+from web.routers import pages
 from web.routers import users as users_router
 
 
 @pytest.fixture
-def user_api(tmp_path, monkeypatch):
+def user_api(tmp_path, monkeypatch, request):
     engine = create_engine(f"sqlite:///{tmp_path / 'users.db'}")
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine)
+
+    if getattr(request, "param", None) == "legacy_bindings":
+        with sessions.begin() as db:
+            db.add_all([
+                User(username="unlimited", school_id="100", yun_username="cloud", yun_password="password"),
+                User(username="four", school_id="100", yun_username=" cloud ", yun_password="password", daily_run_limit=4),
+                User(username="two", school_id="100", yun_username="cloud", yun_password="password", daily_run_limit=2),
+            ])
+    monkeypatch.setattr(database, "engine", engine)
+    database.ensure_schema_compatibility()
+    if getattr(request, "param", None) == "legacy_bindings":
+        with sessions.begin() as db:
+            db.add(SystemConfig(id=1, yun_app_edition="3.6.7"))
 
     def get_test_db():
         with sessions() as db:
@@ -31,6 +46,7 @@ def user_api(tmp_path, monkeypatch):
     ])
     app = FastAPI()
     app.include_router(users_router.router)
+    app.include_router(pages.router)
     app.dependency_overrides[get_db] = get_test_db
     app.dependency_overrides[check_admin] = lambda: True
     with TestClient(app) as client:
@@ -92,17 +108,87 @@ def test_add_and_edit_reject_negative_limit_without_mutations(user_api):
         assert db.scalars(select(User.username)).all() == ["local"]
 
 
-def test_cloud_aliases_report_strictest_positive_daily_limit(user_api):
+@pytest.mark.parametrize("user_api", ["legacy_bindings"], indirect=True)
+def test_existing_aliases_can_be_edited_and_keep_sharing_daily_limit(user_api):
     client, sessions = user_api
-    unlimited_id = add_user(client, sessions, username="unlimited", daily_run_limit=0)
-    limit_four_id = add_user(client, sessions, username="four", yun_username=" cloud ", daily_run_limit=4)
-    limit_two_id = add_user(client, sessions, username="two", daily_run_limit=2)
     other_school_id = add_user(client, sessions, username="other-school", school_id="200", daily_run_limit=1)
+    with sessions() as db:
+        ids = dict(db.execute(select(User.username, User.id)).all())
 
-    assert user_limits(client, unlimited_id) == (0, 2)
-    assert user_limits(client, limit_four_id) == (4, 2)
-    assert user_limits(client, limit_two_id) == (2, 2)
+    assert user_limits(client, ids["unlimited"]) == (0, 2)
+    assert user_limits(client, ids["four"]) == (4, 2)
+    assert user_limits(client, ids["two"]) == (2, 2)
     assert user_limits(client, other_school_id) == (1, 1)
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert dashboard.text.count('class="badge badge-error">重复绑定</span>') == 3
+
+    response = client.post("/users/edit", data=user_form(user_id=ids["four"], username="renamed", daily_run_limit=1))
+    assert response.json()["success"]
+    assert user_limits(client, ids["unlimited"]) == (0, 1)
+
+    response = client.post("/users/add", data=user_form(username="third", yun_password="password"))
+    assert response.json()["success"] is False
+    assert "unlimited" in response.json()["message"]
+
+
+def test_duplicate_create_and_rebind_are_rejected_before_cloud_login(user_api):
+    client, sessions = user_api
+    first_id = add_user(client, sessions, username="existing", school_id=" \t100\u3000", yun_username="\u3000007 ")
+    other_id = add_user(client, sessions, username="other", yun_username="7")
+    users_router._validate_yun_sync.reset_mock()
+
+    binding = {"school_id": "100\t", "yun_username": "\u3000007"}
+    create = client.post("/users/add", data=user_form(username="different", yun_password="password", **binding))
+    update = client.post("/users/edit", data=user_form(user_id=other_id, username="other", **binding))
+    for response in (create, update):
+        assert response.json()["success"] is False
+        assert "existing" in response.json()["message"]
+    users_router._validate_yun_sync.assert_not_awaited()
+
+    with sessions() as db:
+        first = db.get(User, first_id)
+        assert (first.school_id, first.yun_username) == ("100", "007")
+        assert db.get(User, other_id).yun_username == "7"
+
+    add_user(client, sessions, username="other-school", school_id="200", yun_username="007")
+    add_user(client, sessions, username="mixed", yun_username="Cloud")
+    add_user(client, sessions, username="lower", yun_username="cloud")
+
+
+@pytest.mark.parametrize("changes", [{"school_id": " \u3000 "}, {"yun_username": "\u3000\t"}])
+def test_blank_cloud_identity_is_rejected(user_api, changes):
+    client, sessions = user_api
+    user_id = add_user(client, sessions)
+    users_router._validate_yun_sync.reset_mock()
+
+    create = client.post("/users/add", data=user_form(username="different", yun_password="password", **changes))
+    update = client.post("/users/edit", data=user_form(user_id=user_id, **changes))
+    assert create.json()["success"] is update.json()["success"] is False
+    users_router._validate_yun_sync.assert_not_awaited()
+
+
+@pytest.mark.parametrize("endpoint", ["add", "edit"])
+def test_binding_created_during_cloud_validation_returns_duplicate_warning(user_api, endpoint):
+    client, sessions = user_api
+    user_id = add_user(client, sessions, yun_username="original")
+
+    async def competing_save(*args):
+        with sessions.begin() as db:
+            db.add(User(username="winning-profile", school_id="100", yun_username="cloud"))
+        return True
+
+    users_router._validate_yun_sync.side_effect = competing_save
+    data = user_form(username="losing-profile", yun_password="password")
+    if endpoint == "edit":
+        data["user_id"] = user_id
+    response = client.post(f"/users/{endpoint}", data=data)
+
+    assert response.json()["success"] is False
+    assert "winning-profile" in response.json()["message"]
+    with sessions() as db:
+        assert db.get(User, user_id).yun_username == "original"
+        assert db.scalars(select(User.username).order_by(User.id)).all() == ["local", "winning-profile"]
 
 
 @pytest.mark.parametrize("changes", [{"school_id": "200"}, {"yun_username": "other-cloud"}])
