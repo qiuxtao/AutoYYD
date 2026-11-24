@@ -67,47 +67,17 @@
             return modal;
         }
 
-        const GCJ02_PI = 3.1415926535897932384626;
-        const GCJ02_A = 6378245.0;
-        const GCJ02_EE = 0.00669342162296594323;
-
-        function transformLat(x, y) {
-            let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
-            ret += (20.0 * Math.sin(6.0 * x * GCJ02_PI) + 20.0 * Math.sin(2.0 * x * GCJ02_PI)) * 2.0 / 3.0;
-            ret += (20.0 * Math.sin(y * GCJ02_PI) + 40.0 * Math.sin(y / 3.0 * GCJ02_PI)) * 2.0 / 3.0;
-            ret += (160.0 * Math.sin(y / 12.0 * GCJ02_PI) + 320 * Math.sin(y * GCJ02_PI / 30.0)) * 2.0 / 3.0;
-            return ret;
-        }
-
-        function transformLng(x, y) {
-            let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
-            ret += (20.0 * Math.sin(6.0 * x * GCJ02_PI) + 20.0 * Math.sin(2.0 * x * GCJ02_PI)) * 2.0 / 3.0;
-            ret += (20.0 * Math.sin(x * GCJ02_PI) + 40.0 * Math.sin(x / 3.0 * GCJ02_PI)) * 2.0 / 3.0;
-            ret += (150.0 * Math.sin(x / 12.0 * GCJ02_PI) + 300.0 * Math.sin(x / 30.0 * GCJ02_PI)) * 2.0 / 3.0;
-            return ret;
-        }
-
-        function gcj02towgs84(lng, lat) {
-            let dlat = transformLat(lng - 105.0, lat - 35.0);
-            let dlng = transformLng(lng - 105.0, lat - 35.0);
-            let radlat = lat / 180.0 * GCJ02_PI;
-            let magic = Math.sin(radlat);
-            magic = 1 - GCJ02_EE * magic * magic;
-            let sqrtmagic = Math.sqrt(magic);
-            dlat = (dlat * 180.0) / ((GCJ02_A * (1 - GCJ02_EE)) / (magic * sqrtmagic) * GCJ02_PI);
-            dlng = (dlng * 180.0) / (GCJ02_A / sqrtmagic * Math.cos(radlat) * GCJ02_PI);
-            let mglat = lat + dlat;
-            let mglng = lng + dlng;
-            return [lng * 2 - mglng, lat * 2 - mglat];
-        }
-
         function parsePointsToLatLngs(pointsList) {
             let latLngs = [];
             pointsList.forEach(pt => {
                 const coords = pt.point ? pt.point.split(',') : [];
                 if (coords.length === 2) {
-                    let wgs84Coords = gcj02towgs84(parseFloat(coords[0]), parseFloat(coords[1]));
-                    latLngs.push([wgs84Coords[1], wgs84Coords[0]]);
+                    const lng = parseFloat(coords[0]);
+                    const lat = parseFloat(coords[1]);
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        // 云运动与高德地图均为 GCJ-02 坐标系，直接使用原始经纬度
+                        latLngs.push([lat, lng]);
+                    }
                 }
             });
             return latLngs;
@@ -222,11 +192,41 @@
         function initMapAndDraw(latLngs, compareLatLngs = null) {
             if (!mapInstance) {
                 setTimeout(() => {
-                    mapInstance = L.map('mapRenderArea');
-                    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-                        attribution: 'Tiles &copy; Esri',
-                        maxZoom: 19
-                    }).addTo(mapInstance);
+                    const amapTileOpts = {
+                        subdomains: ['1', '2', '3', '4'],
+                        maxNativeZoom: 18,
+                        maxZoom: 20,
+                        attribution: '&copy; 高德地图'
+                    };
+                    const amapSatellite = L.layerGroup([
+                        L.tileLayer('https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', amapTileOpts),
+                        L.tileLayer('https://webst0{s}.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}', {
+                            subdomains: ['1', '2', '3', '4'],
+                            maxNativeZoom: 18,
+                            maxZoom: 20
+                        })
+                    ]);
+                    const amapSatelliteOnly = L.tileLayer(
+                        'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+                        amapTileOpts
+                    );
+                    const amapStandard = L.tileLayer(
+                        'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
+                        amapTileOpts
+                    );
+
+                    mapInstance = L.map('mapRenderArea', {
+                        layers: [amapSatellite]
+                    });
+                    L.control.layers(
+                        {
+                            '高德卫星（有路网）': amapSatellite,
+                            '高德卫星（无路网）': amapSatelliteOnly,
+                            '高德标准': amapStandard
+                        },
+                        null,
+                        { position: 'topright', collapsed: true }
+                    ).addTo(mapInstance);
                     drawLine(latLngs, compareLatLngs);
                 }, 50);
             } else {
@@ -268,13 +268,13 @@
 
             if (compareLatLngs && compareLatLngs.length > 1) {
                 previewCompareLine = L.polyline(compareLatLngs, {
-                    color: '#ffffff', weight: 3, opacity: 0.5, dashArray: '4,7'
+                    color: '#f59e0b', weight: 3, opacity: 0.75, dashArray: '4,7'
                 }).addTo(mapInstance);
             }
 
             // 幽灵轨迹：完整路线的淡色虚线
             animGhostLine = L.polyline(latLngs, {
-                color: '#ffffff', weight: 2, opacity: 0.2, dashArray: '6,8'
+                color: '#38bdf8', weight: 2.5, opacity: 0.4, dashArray: '6,8'
             }).addTo(mapInstance);
 
             // 起点标记（绿色）
@@ -367,7 +367,7 @@
                 // 重播
                 if (polylineLayer) { mapInstance.removeLayer(polylineLayer); polylineLayer = null; }
                 animGhostLine = L.polyline(animAllPoints, {
-                    color: '#ffffff', weight: 2, opacity: 0.2, dashArray: '6,8'
+                    color: '#38bdf8', weight: 2.5, opacity: 0.4, dashArray: '6,8'
                 }).addTo(mapInstance);
                 animPausedAt = 0;
                 if (btn) btn.innerHTML = '⏸ 暂停';

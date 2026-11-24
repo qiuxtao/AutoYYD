@@ -344,3 +344,35 @@
             }
         }
 
+        /* 路线预览地图图层切换控件适配（修复全局 reset 挤压并契合深色风格） */
+        #mapRenderArea .leaflet-control-layers {
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 10px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+            background: rgba(255, 255, 255, 0.92);
+        }
+
+        #mapRenderArea .leaflet-control-layers-expanded {
+            padding: 8px 12px;
+            background: rgba(15, 23, 42, 0.9);
+            color: #f8fafc;
+            backdrop-filter: blur(8px);
+            font-size: 13px;
+            line-height: 1.6;
+        }
+
+        #mapRenderArea .leaflet-control-layers-base label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin: 3px 0;
+            cursor: pointer;
+            color: #f8fafc;
+            white-space: nowrap;
+        }
+
+        #mapRenderArea .leaflet-control-layers-selector {
+            margin: 0;
+            accent-color: #3b82f6;
+        }
+
