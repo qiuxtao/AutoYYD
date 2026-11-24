@@ -1,7 +1,7 @@
     <div class="modal-overlay" id="editScheduleModal">
         <div class="modal-box">
             <h2 class="panel-title" style="margin-bottom: 24px;">编辑任务组</h2>
-            <form action="/schedules/edit" method="POST">
+            <form action="/schedules/edit" method="POST" autocomplete="off">
                 <input type="hidden" name="group_id" id="edit_group_id">
                 
                 <div class="form-group">
@@ -63,7 +63,7 @@
     <div class="modal-overlay" id="scheduleModal">
         <div class="modal-box">
             <h2 class="panel-title" style="margin-bottom: 24px;">创建自动化任务</h2>
-            <form action="/schedules/add" method="POST">
+            <form action="/schedules/add" method="POST" autocomplete="off">
                 <div class="form-group">
                     <label class="form-label">授权目标实例（可多选）</label>
                     <div

@@ -1,3 +1,10 @@
+        // 提交时沿用 API 字段名，避免浏览器按输入框的 name 或 id 识别为登录密码。
+        document.querySelectorAll('input[data-submit-name]').forEach((input) => {
+            input.form.addEventListener('formdata', ({ formData }) => {
+                formData.set(input.dataset.submitName, input.value);
+            });
+        });
+
         // Handle initial load
         (async () => {
             // 异步加载学校列表

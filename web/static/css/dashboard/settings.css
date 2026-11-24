@@ -31,8 +31,7 @@
         }
 
         .setting-item input[type="text"],
-        .setting-item input[type="number"],
-        .setting-item input[type="password"] {
+        .setting-item input[type="number"] {
             width: 100%;
             padding: 10px;
             background: rgba(255, 255, 255, 0.05);

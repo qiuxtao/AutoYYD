@@ -2,7 +2,7 @@
 <div class="modal-overlay" id="pushGroupModal">
     <div class="modal-box" style="max-height: 90vh; overflow-y: auto;">
         <h2 class="panel-title" id="pushGroupModalTitle" style="margin-bottom: 24px;">新增消息推送组</h2>
-        <form onsubmit="submitPushGroup(event)" id="pushGroupForm">
+        <form onsubmit="submitPushGroup(event)" id="pushGroupForm" autocomplete="off">
             <input type="hidden" id="pg_id">
 
             <!-- 1. 标识名称 -->
@@ -29,12 +29,13 @@
                 <div class="form-group" style="margin-bottom: 12px;">
                     <label class="form-label" style="font-size: 12px;">QQ 机器人 AppID</label>
                     <input type="text" class="form-control" id="pg_qq_bot_app_id" placeholder="腾讯 QQ 开放平台机器人 AppID"
-                        value="{{ config.qq_bot_app_id or '' }}">
+                        value="{{ config.qq_bot_app_id or '' }}" data-bwignore>
                 </div>
                 <div class="form-group" style="margin-bottom: 0;">
-                    <label class="form-label" style="font-size: 12px;">QQ 机器人 AppSecret</label>
-                    <input type="password" class="form-control" id="pg_qq_bot_app_secret"
-                        placeholder="腾讯 QQ 开放平台机器人 AppSecret" value="{{ config.qq_bot_app_secret or '' }}">
+                    <label class="form-label" for="pg_qq_bot_app_secret" style="font-size: 12px;">QQ 机器人 AppSecret</label>
+                    <input type="text" class="form-control masked-input" id="pg_qq_bot_app_secret"
+                        placeholder="腾讯 QQ 开放平台机器人 AppSecret" value="{{ config.qq_bot_app_secret or '' }}"
+                        spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore>
                 </div>
             </div>
 
@@ -49,7 +50,7 @@
                 <div class="form-group" style="margin-bottom: 12px;">
                     <label class="form-label" style="font-size: 12px;">Telegram Bot Token</label>
                     <input type="text" class="form-control" id="pg_tg_bot_token"
-                        placeholder="从 @BotFather 获取的 Bot API 令牌" value="{{ config.tg_bot_token or '' }}">
+                        placeholder="从 @BotFather 获取的 Bot API 令牌" value="{{ config.tg_bot_token or '' }}" data-bwignore>
                 </div>
                 <div class="form-group" style="margin-bottom: 0;">
                     <label class="form-label" style="font-size: 12px;">Telegram 代理地址（选填）</label>

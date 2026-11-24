@@ -2,10 +2,10 @@
     <div class="modal-overlay" id="addUserModal">
         <div class="modal-box">
             <h2 class="panel-title" style="margin-bottom: 24px;">登录云运动账户</h2>
-            <form id="addUserForm" onsubmit="submitAddUser(event)">
+            <form id="addUserForm" autocomplete="off" onsubmit="submitAddUser(event)">
                 <div class="form-group">
                     <label class="form-label">面板显示名 (备注/姓名)</label>
-                    <input type="text" class="form-control" name="username" required placeholder="例如: 张三">
+                    <input type="text" class="form-control" name="username" required placeholder="例如: 张三" data-bwignore>
                 </div>
                 <div class="form-group">
                     <label class="form-label">所属学校</label>
@@ -14,11 +14,12 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">云运动学号</label>
-                    <input type="text" class="form-control" name="yun_username" id="add_yun_username" required>
+                    <input type="text" class="form-control" name="yun_username" id="add_yun_username" required data-bwignore>
                 </div>
                 <div class="form-group">
-                    <label class="form-label">云运动密码</label>
-                    <input type="password" class="form-control" name="yun_password" id="add_yun_password" required>
+                    <label class="form-label" for="add_yun_credential">云运动密码</label>
+                    <input type="text" class="form-control masked-input" id="add_yun_credential" data-submit-name="yun_password"
+                        spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore required>
                 </div>
 
                 <div class="modal-footer">
@@ -33,11 +34,11 @@
     <div class="modal-overlay" id="editUserModal">
         <div class="modal-box">
             <h2 class="panel-title" style="margin-bottom: 24px;">编辑云运动账户</h2>
-            <form id="editUserForm" onsubmit="submitEditUser(event)">
+            <form id="editUserForm" autocomplete="off" onsubmit="submitEditUser(event)">
                 <input type="hidden" name="user_id" id="edit_user_id">
                 <div class="form-group">
                     <label class="form-label">面板显示名 (备注/姓名)</label>
-                    <input type="text" class="form-control" name="username" id="edit_username" required>
+                    <input type="text" class="form-control" name="username" id="edit_username" required data-bwignore>
                 </div>
                 <div class="form-group">
                     <label class="form-label">所在学校</label>
@@ -46,12 +47,12 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">云运动学号</label>
-                    <input type="text" class="form-control" name="yun_username" id="edit_yun_username" required>
+                    <input type="text" class="form-control" name="yun_username" id="edit_yun_username" required data-bwignore>
                 </div>
                 <div class="form-group">
-                    <label class="form-label">云运动密码 (留空表示不修改)</label>
-                    <input type="password" class="form-control" name="yun_password" id="edit_yun_password"
-                        placeholder="********">
+                    <label class="form-label" for="edit_yun_credential">云运动密码 (留空表示不修改)</label>
+                    <input type="text" class="form-control masked-input" id="edit_yun_credential" data-submit-name="yun_password"
+                        spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore placeholder="********">
                 </div>
 
                 <div class="modal-footer">

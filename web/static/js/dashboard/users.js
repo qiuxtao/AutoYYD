@@ -49,7 +49,7 @@
                     document.getElementById('edit_user_id').value = user.id;
                     document.getElementById('edit_username').value = user.username;
                     document.getElementById('edit_yun_username').value = user.yun_username;
-                    document.getElementById('edit_yun_password').value = '';
+                    document.getElementById('edit_yun_credential').value = '';
 
                     const ms = typeof ModernSelect !== 'undefined' && ModernSelect.instances ? ModernSelect.instances.get('edit_school_select_modern') : null;
                     if (ms) {

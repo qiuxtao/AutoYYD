@@ -6,3 +6,23 @@
 @import url("./dashboard/responsive.css");
 @import url("./dashboard/history-modal.css");
 @import url("./dashboard/switches.css");
+
+/* 控制台凭据仅做视觉遮挡，避免被识别为登录密码框。 */
+input.masked-input {
+    -webkit-text-security: disc;
+}
+
+@supports not (-webkit-text-security: disc) {
+    input[type="text"].masked-input {
+        color: transparent;
+        caret-color: var(--text-main);
+    }
+
+    input.masked-input::selection {
+        color: transparent;
+    }
+
+    input.masked-input::placeholder {
+        color: var(--text-muted);
+    }
+}

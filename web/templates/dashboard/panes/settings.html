@@ -1,6 +1,6 @@
 <!-- Tab: Settings -->
 <div id="tab-pane-settings" class="tab-pane">
-    <form id="settingsForm">
+    <form id="settingsForm" autocomplete="off">
         <div class="settings-grid">
             <!-- Left Column: Web Admin & Yun Advanced -->
             <div class="settings-column">
@@ -12,12 +12,14 @@
                     <div class="setting-item">
                         <label>管理员用户名</label>
                         <div class="description">登录控制台时使用的用户名</div>
-                        <input type="text" name="web_admin_username" value="{{ config.web_admin_username }}">
+                        <input type="text" name="web_admin_username" value="{{ config.web_admin_username }}" data-bwignore>
                     </div>
                     <div class="setting-item">
-                        <label>管理员密码</label>
+                        <label for="web_admin_credential">管理员密码</label>
                         <div class="description">登录控制台时使用的密码，建议定期修改</div>
-                        <input type="password" name="web_admin_password" value="{{ config.web_admin_password }}">
+                        <input type="text" class="masked-input" id="web_admin_credential"
+                            data-submit-name="web_admin_password" value="{{ config.web_admin_password }}"
+                            spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore>
                     </div>
                 </div>
 

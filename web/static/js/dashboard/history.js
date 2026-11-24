@@ -392,7 +392,7 @@
 
         async function validateCredentials(type) {
             const username = document.getElementById(`${type}_yun_username`).value;
-            const password = document.getElementById(`${type}_yun_password`).value;
+            const password = document.getElementById(`${type}_yun_credential`).value;
             const school_id = document.getElementById(`${type}_school_id`).value;
             const msgDiv = document.getElementById(`${type}_validation_msg`);
             const btn = document.getElementById(`${type}_validate_btn`);

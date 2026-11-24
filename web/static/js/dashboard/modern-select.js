@@ -80,7 +80,7 @@
                         ${this.enableSearch ? `
                         <div class="select-search-filter">
                             <div class="select-search-close-mobile" style="display:none;">&larr;</div>
-                            <input type="text" class="select-search-input" placeholder="输入关键字查找..." spellcheck="false">
+                            <input type="text" class="select-search-input" placeholder="输入关键字查找..." autocomplete="off" spellcheck="false">
                         </div>
                         ` : ''}
                         ${this.enableIndex ? `<div class="select-search-index-bar">${this.letters.map(l => `<span class="index-letter" data-letter="${l}">${l}</span>`).join('')}</div>` : ''}
