@@ -88,7 +88,7 @@ def test_nullable_task_period_and_term_minute_columns_migrate_existing_database(
         user = session.get(models.User, 1)
         schedule = session.get(models.Schedule, 1)
         assert user.term_qualified_minutes is None
-        assert schedule.custom_periods is None
+        assert schedule.custom_periods == [period("全天", "00:00", "23:59", "07:00", 0)]
         assert schedule.target_time == "07:00"
         user.term_qualified_minutes = {"07:00": 2}
         schedule.custom_periods = [period()]

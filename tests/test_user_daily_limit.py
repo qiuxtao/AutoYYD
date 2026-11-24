@@ -115,9 +115,9 @@ def test_progress_cache_clears_on_cloud_identity_change(user_api, changes):
         "term_runs_updated_at": timestamp,
         "current_term_name": "学期",
         "current_qualified_runs": 10,
-        "current_morning_runs": 8,
-        "current_night_runs": 2,
         "current_total_runs": 13,
+        "term_sync_status": "failed",
+        "term_sync_error": "旧账号的同步错误",
     }
     with sessions() as db:
         user = db.get(User, user_id)
@@ -138,7 +138,6 @@ def test_progress_cache_clears_on_cloud_identity_change(user_api, changes):
         assert user.term_qualified_minutes is None
         assert user.term_runs_updated_at is None
         assert user.current_term_name == ""
-        assert (user.current_qualified_runs, user.current_morning_runs, user.current_night_runs, user.current_total_runs) == (
-            0, 0, 0, 0,
-        )
+        assert (user.current_qualified_runs, user.current_total_runs) == (0, 0)
+        assert user.term_sync_status == "pending" and user.term_sync_error == ""
     assert user_limits(client, user_id) == (2, 2)

@@ -114,13 +114,6 @@
             setTimeout(() => field && field.focus(), 100);
         }
 
-        function editSchedule(scheduleId, targetTime, routeType, randomDelay) {
-            document.getElementById('edit_sched_id').value = scheduleId;
-            document.getElementById('edit_sched_time').value = targetTime;
-            document.getElementById('edit_sched_route').value = routeType;
-            document.getElementById('edit_sched_delay').value = randomDelay || 0;
-            openModal('editScheduleModal');
-        }
         function closeModal(id) {
             document.getElementById(id).classList.remove('active');
             /* 检查是否还有其他活动模态框，如果没有则恢复 body 滚动 */

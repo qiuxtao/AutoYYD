@@ -4,13 +4,9 @@ from datetime import datetime
 from sqlalchemy import func, select
 
 from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
-from core.yun import MORNING_TARGET_RUNS, MORNING_WINDOW, NIGHT_TARGET_RUNS, NIGHT_WINDOW, RUN_END_FIELDS, YunCore
+from core.yun import RUN_END_FIELDS, YunCore
 from jobs.daily_quota import ACCOUNT_WHITESPACE, account_key, get_day, release_day, sync_qualified_records
 from web.models import Schedule, User
-
-
-PERIOD_WINDOWS = {"morning": MORNING_WINDOW, "night": NIGHT_WINDOW}
-PERIOD_TARGETS = {"morning": MORNING_TARGET_RUNS, "night": NIGHT_TARGET_RUNS}
 
 
 @dataclass(frozen=True)
@@ -24,15 +20,10 @@ class AutomaticStart:
 class ScheduleSlot:
     schedule: Schedule
     time: datetime
-    period: str
     custom_period: TaskPeriod | None = None
 
     def is_open(self, now: datetime) -> bool:
-        clock = now.strftime("%H:%M")
-        if self.custom_period:
-            return self.custom_period.contains(clock)
-        window = PERIOD_WINDOWS.get(self.period)
-        return window is None or window[0] <= clock <= window[1]
+        return self.custom_period is None or self.custom_period.contains(now.strftime("%H:%M"))
 
 
 def schedule_slots(schedule: Schedule, day: datetime) -> tuple[ScheduleSlot, ...]:
@@ -49,7 +40,7 @@ def schedule_slots(schedule: Schedule, day: datetime) -> tuple[ScheduleSlot, ...
         return tuple(
             ScheduleSlot(schedule, day.replace(
                 hour=int(period.trigger_time[:2]), minute=int(period.trigger_time[3:]), second=0, microsecond=0,
-            ), "any", period)
+            ), period)
             for period in custom_periods
         )
 
@@ -57,11 +48,9 @@ def schedule_slots(schedule: Schedule, day: datetime) -> tuple[ScheduleSlot, ...
         time = datetime.strptime(schedule.target_time, "%H:%M").time()
     except (TypeError, ValueError):
         return ()
-    slot = ScheduleSlot(
-        schedule, day.replace(hour=time.hour, minute=time.minute, second=0, microsecond=0),
-        YunCore.resolve_schedule_period(schedule.target_time, schedule.run_period),
-    )
-    return (slot,) if time.strftime("%H:%M") == schedule.target_time and slot.is_open(slot.time) else ()
+    if time.strftime("%H:%M") != schedule.target_time:
+        return ()
+    return (ScheduleSlot(schedule, day.replace(hour=time.hour, minute=time.minute, second=0, microsecond=0)),)
 
 
 def schedule_slot_at(schedule: Schedule, tick: datetime) -> ScheduleSlot | None:
@@ -80,8 +69,7 @@ def account_schedules(db, account: tuple[str, str]) -> list[Schedule]:
 
 def schedule_needs_history(schedule: Schedule, tick: datetime) -> bool:
     return any(
-        slot.custom_period.target > 0 if slot.custom_period else
-        slot.period in PERIOD_TARGETS or (schedule.target_run_count or 0) > 0
+        (slot.custom_period.target if slot.custom_period else (schedule.target_run_count or 0)) > 0
         for slot in schedule_slots(schedule, tick)
     )
 
@@ -89,13 +77,13 @@ def schedule_needs_history(schedule: Schedule, tick: datetime) -> bool:
 def select_automatic_schedule(schedules, records, tick: datetime, now: datetime) -> ScheduleSlot | None:
     if tick.date() != now.date():
         return None
-    progress = YunCore.summarize_term_runs(records)
+    qualified_runs = YunCore.summarize_term_runs(records)["raw_qualified_runs"]
     minute_counts = None
     current_minute = now.replace(second=0, microsecond=0)
     candidates = []
     for schedule in schedules:
         slots = schedule_slots(schedule, tick)
-        custom_periods = [slot.custom_period for slot in slots if slot.custom_period]
+        custom_periods = [slot.custom_period for slot in slots if slot.custom_period and slot.custom_period.target > 0]
         if custom_periods and minute_counts is None:
             minute_counts = qualified_minute_counts(records)
         custom_progress = dict(zip(custom_periods, period_counts(custom_periods, minute_counts or {})))
@@ -105,21 +93,14 @@ def select_automatic_schedule(schedules, records, tick: datetime, now: datetime)
             if slot.time == tick and not slot.is_open(now):
                 continue
 
-            configured_target = schedule.target_run_count or 0
-            remaining = 0
             if slot.custom_period:
                 target = slot.custom_period.target
-                remaining = target - custom_progress[slot.custom_period] if target > 0 else 0
-                if target > 0 and remaining <= 0:
-                    continue
-            elif slot.period in PERIOD_TARGETS:
-                target = PERIOD_TARGETS[slot.period]
-                if configured_target > 0:
-                    target = min(target, configured_target)
-                remaining = target - progress[f"{slot.period}_qualified"]
-                if remaining <= 0:
-                    continue
-            elif configured_target > 0 and progress["effective_qualified"] >= configured_target:
+                completed = custom_progress.get(slot.custom_period, 0)
+            else:
+                target = schedule.target_run_count or 0
+                completed = qualified_runs
+            remaining = target - completed if target > 0 else 0
+            if target > 0 and remaining <= 0:
                 continue
             candidates.append((-remaining, slot.time, schedule.id, slot))
 

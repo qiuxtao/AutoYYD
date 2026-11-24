@@ -95,18 +95,13 @@ async def get_user_history_by_term_json(user_id: int, term_value: str, token: st
         if not success:
             return JSONResponse({"success": False, "message": data})
             
-        if success and isinstance(data, list):
-            for r in data:
-                if isinstance(r, dict):
-                    r["run_period"] = YunCore.classify_run_record_period(r)
+        if isinstance(data, list):
             summary = YunCore.summarize_term_runs(data)
             # 只有确认为当前在读学期时，才同步更新用户的当前学期跑次统计
             if is_current == 1:
                 try:
                     from datetime import datetime as _dt
-                    user.current_qualified_runs = summary["effective_qualified"]
-                    user.current_morning_runs = summary["morning_qualified"]
-                    user.current_night_runs = summary["night_qualified"]
+                    user.current_qualified_runs = summary["raw_qualified_runs"]
                     user.current_total_runs = summary["total_runs"]
                     user.term_qualified_minutes = qualified_minute_counts(data)
                     user.current_term_name = term_name or term_value

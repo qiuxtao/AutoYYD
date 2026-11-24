@@ -1,6 +1,11 @@
+import json
+import os
+from dataclasses import asdict
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-import os
+
+from core.task_periods import parse_task_periods
 from web.models import Base
 
 os.makedirs("data", exist_ok=True)
@@ -11,12 +16,90 @@ engine = create_engine(
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
+# Only retained to reproduce the execution rules used by older databases.
+_LEGACY_PERIOD_WINDOWS = {"morning": ("06:30", "07:50"), "night": ("19:00", "20:30")}
+_LEGACY_PERIOD_TARGET = 30
+
 def get_db():
     db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
+
+
+def _legacy_custom_period(trigger, category, target):
+    if not isinstance(trigger, str) or (target is not None and not isinstance(target, int)):
+        return None
+    if category is not None and not isinstance(category, str):
+        return None
+    category = (category or "").strip().lower()
+    if category not in ("", "any", "auto", *_LEGACY_PERIOD_WINDOWS):
+        return None
+    window = _LEGACY_PERIOD_WINDOWS.get(category)
+    if category == "auto":
+        window = next((window for window in _LEGACY_PERIOD_WINDOWS.values() if window[0] <= trigger <= window[1]), None)
+    start, end = window or ("00:00", "23:59")
+    target = max(target or 0, 0)
+    if window:
+        target = min(target, _LEGACY_PERIOD_TARGET) if target else _LEGACY_PERIOD_TARGET
+
+    try:
+        return parse_task_periods([{
+            "name": "时段 1" if window else "全天",
+            "start": start,
+            "end": end,
+            "trigger_time": trigger,
+            "target": target,
+        }])[0]
+    except ValueError:
+        return None
+
+
+def _migrate_legacy_schedule_periods(conn, schedule_columns, user_columns):
+    conn.execute(text("CREATE TABLE IF NOT EXISTS app_schema_migrations (name TEXT NOT NULL PRIMARY KEY)"))
+    migration = conn.execute(text("""
+        INSERT OR IGNORE INTO app_schema_migrations (name) VALUES ('replace_legacy_school_schedule_presets')
+    """))
+    if migration.rowcount == 0:
+        return
+
+    legacy_column = "run_period" if "run_period" in schedule_columns else "NULL"
+    schedules = conn.execute(text(f"""
+        SELECT id, target_time, target_run_count, custom_periods, {legacy_column} FROM schedules
+    """)).all()
+    converted = []
+    invalid = []
+    for schedule_id, trigger, target, custom_periods, legacy_period in schedules:
+        if custom_periods:
+            try:
+                saved = json.loads(custom_periods)
+            except (TypeError, ValueError):
+                continue
+            if saved not in (None, []):
+                continue
+        period = _legacy_custom_period(trigger, legacy_period, target)
+        if period is None:
+            invalid.append({"id": schedule_id})
+        else:
+            converted.append({"id": schedule_id, "periods": json.dumps([asdict(period)], ensure_ascii=False)})
+
+    if converted:
+        conn.execute(text("UPDATE schedules SET custom_periods = :periods WHERE id = :id"), converted)
+    if invalid:
+        conn.execute(text("""
+            UPDATE schedules SET is_active = 0, last_run_status = '配置待修复' WHERE id = :id AND is_active = 1
+        """), invalid)
+
+    if {"current_qualified_runs", "current_morning_runs", "current_night_runs"}.issubset(user_columns):
+        # 旧合格总数只截断了两个分类的超额部分，原始合格数可由存量计数还原。
+        conn.execute(text("""
+            UPDATE users SET current_qualified_runs = current_qualified_runs
+                + max(coalesce(current_morning_runs, 0) - :cap, 0)
+                + max(coalesce(current_night_runs, 0) - :cap, 0)
+            WHERE current_qualified_runs IS NOT NULL
+        """), {"cap": _LEGACY_PERIOD_TARGET})
+
 
 def ensure_schema_compatibility():
     with engine.begin() as conn:
@@ -35,11 +118,8 @@ def ensure_schema_compatibility():
         sched_columns = {row[1] for row in sched_table_info}
         if "target_run_count" not in sched_columns:
             conn.execute(text("ALTER TABLE schedules ADD COLUMN target_run_count INTEGER DEFAULT 0"))
-        if "run_period" not in sched_columns:
-            conn.execute(text("ALTER TABLE schedules ADD COLUMN run_period VARCHAR(20) DEFAULT 'auto'"))
         if "custom_periods" not in sched_columns:
             conn.execute(text("ALTER TABLE schedules ADD COLUMN custom_periods JSON"))
-        conn.execute(text("UPDATE schedules SET run_period = 'auto' WHERE run_period IS NULL OR run_period = ''"))
 
         # 兼容 run_logs 表
         log_table_info = conn.execute(text("PRAGMA table_info(run_logs)")).fetchall()
@@ -65,10 +145,6 @@ def ensure_schema_compatibility():
             conn.execute(text("ALTER TABLE users ADD COLUMN daily_run_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_run_limit >= 0)"))
         if "current_qualified_runs" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN current_qualified_runs INTEGER DEFAULT 0"))
-        if "current_morning_runs" not in user_columns:
-            conn.execute(text("ALTER TABLE users ADD COLUMN current_morning_runs INTEGER DEFAULT 0"))
-        if "current_night_runs" not in user_columns:
-            conn.execute(text("ALTER TABLE users ADD COLUMN current_night_runs INTEGER DEFAULT 0"))
         if "current_total_runs" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN current_total_runs INTEGER DEFAULT 0"))
         if "term_qualified_minutes" not in user_columns:
@@ -81,6 +157,8 @@ def ensure_schema_compatibility():
             conn.execute(text("ALTER TABLE users ADD COLUMN term_sync_status VARCHAR DEFAULT 'success'"))
         if "term_sync_error" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN term_sync_error TEXT DEFAULT ''"))
+
+        _migrate_legacy_schedule_periods(conn, sched_columns, user_columns)
 
         # 兼容 user_faces 表 file_hash、scene_type 及轮换使用字段
         face_table_info = conn.execute(text("PRAGMA table_info(user_faces)")).fetchall()

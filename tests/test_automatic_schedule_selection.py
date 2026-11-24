@@ -12,12 +12,13 @@ from jobs.automatic_schedules import (
 )
 
 
-def selected_schedule(schedules, records, tick, now):
-    slot = select_automatic_schedule(schedules, records, tick, now)
-    return slot.schedule if slot else None
 from jobs.daily_quota import SHANGHAI_TZ, account_key, claim_day, get_day, mark_pending, store_record_id
 from web.models import Base, Schedule, User
 
+
+def selected_schedule(schedules, records, tick, now):
+    slot = select_automatic_schedule(schedules, records, tick, now)
+    return slot.schedule if slot else None
 
 def _beijing(hour, minute, day=24):
     return SHANGHAI_TZ.localize(datetime(2026, 11, day, hour, minute))
@@ -27,15 +28,23 @@ DAY = _beijing(0, 0).date()
 ACCOUNT = ("100", "student001")
 
 
-def _plan(schedule_id, time, period="auto", *, target=0, active=True, days="1,2,3,4,5,6,7"):
+def _plan(schedule_id, time, window=None, *, target=0, active=True, days="1,2,3,4,5,6,7"):
+    periods = None
+    if window:
+        start, end = window
+        periods = [{"name": f"Window {schedule_id}", "start": start, "end": end, "trigger_time": time, "target": target}]
     return Schedule(
-        id=schedule_id, target_time=time, run_period=period,
+        id=schedule_id, target_time=time, custom_periods=periods,
         target_run_count=target, is_active=active, run_days=days,
     )
 
 
-def _qualified_history(morning, night):
-    times = ["06:42"] * morning + ["19:12"] * night
+FIRST_WINDOW = ("09:30", "10:50")
+LATER_WINDOW = ("13:00", "14:30")
+
+
+def _qualified_history(first, later):
+    times = ["09:42"] * first + ["13:12"] * later
     return [
         {"recordStartTime": f"{DAY - timedelta(days=index)} {time}:00", "qualified": 1}
         for index, time in enumerate(times, start=1)
@@ -54,21 +63,21 @@ def quota_db(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("time", "period", "active", "days", "valid"),
+    ("time", "window", "active", "days", "valid"),
     [
-        ("06:30", "morning", True, "1, 2", True),
-        ("07:50", "morning", True, "", True),
-        ("20:30", "night", True, "2", True),
-        ("07:51", "morning", True, "2", False),
-        ("18:59", "night", True, "2", False),
-        ("06:45", "morning", False, "2", False),
-        ("06:45", "morning", True, "1,3", False),
-        ("6:45", "morning", True, "2", False),
-        ("24:00", "any", True, "2", False),
+        ("09:30", FIRST_WINDOW, True, "1, 2", True),
+        ("10:50", FIRST_WINDOW, True, "", True),
+        ("14:30", LATER_WINDOW, True, "2", True),
+        ("10:51", FIRST_WINDOW, True, "2", False),
+        ("12:59", LATER_WINDOW, True, "2", False),
+        ("09:45", FIRST_WINDOW, False, "2", False),
+        ("09:45", FIRST_WINDOW, True, "1,3", False),
+        ("9:45", FIRST_WINDOW, True, "2", False),
+        ("24:00", None, True, "2", False),
     ],
 )
-def test_schedule_slot_checks_weekday_enabled_and_window(time, period, active, days, valid):
-    schedule = _plan(1, time, period, active=active, days=days)
+def test_schedule_slot_checks_weekday_enabled_and_window(time, window, active, days, valid):
+    schedule = _plan(1, time, window, active=active, days=days)
     slots = schedule_slots(schedule, _beijing(8, 22))
     slot = slots[0].time if slots else None
     if valid:
@@ -78,53 +87,62 @@ def test_schedule_slot_checks_weekday_enabled_and_window(time, period, active, d
         assert slot is None
 
 
-def test_night_with_larger_remaining_goal_wins_over_due_morning_or_any_plan():
-    morning = _plan(1, "06:45")
-    any_time = _plan(2, "06:45", "any")
-    night = _plan(3, "19:15")
-    tick = _beijing(6, 45)
-
-    assert selected_schedule([morning, any_time, night], _qualified_history(24, 18), tick, tick) is night
+@pytest.mark.parametrize("clock", ["06:45", "19:15"])
+def test_schedule_without_window_uses_unrestricted_slot(clock):
+    (slot,) = schedule_slots(_plan(1, clock), _beijing(8, 22))
+    assert slot.custom_period is None
+    assert slot.time.strftime("%H:%M") == clock
 
 
-def test_choose_later_existing_plan_when_morning_is_missed():
-    morning = _plan(1, "06:45")
-    unavailable_night = _plan(2, "19:10", "night", days="1")
-    night = _plan(3, "19:15")
-    schedules = [morning, unavailable_night, night]
+def test_later_window_with_larger_remaining_goal_wins():
+    first = _plan(1, "09:45", FIRST_WINDOW, target=30)
+    unrestricted = _plan(2, "09:45")
+    later = _plan(3, "13:15", LATER_WINDOW, target=30)
+    tick = _beijing(9, 45)
+
+    assert selected_schedule([first, unrestricted, later], _qualified_history(24, 18), tick, tick) is later
+
+
+def test_choose_later_existing_plan_when_first_window_is_missed():
+    first = _plan(1, "09:45", FIRST_WINDOW, target=30)
+    unavailable = _plan(2, "13:10", LATER_WINDOW, target=40, days="1")
+    later = _plan(3, "13:15", LATER_WINDOW, target=30)
+    schedules = [first, unavailable, later]
     records = _qualified_history(5, 15)
-    morning_tick = _beijing(6, 45)
-    night_tick = _beijing(19, 15)
+    first_tick = _beijing(9, 45)
+    later_tick = _beijing(13, 15)
 
-    assert selected_schedule(schedules, records, morning_tick, morning_tick) is morning
-    assert selected_schedule(schedules, records, morning_tick, _beijing(7, 51)) is night
-    assert selected_schedule(schedules, records, night_tick, night_tick) is night
-
-
-def test_remaining_goals_default_and_cap_then_tie_by_time_and_id():
-    first_morning = _plan(1, "06:45")
-    second_morning = _plan(2, "06:45", target=40)
-    night = _plan(3, "19:15", target=10)
-    tick = _beijing(6, 45)
-    schedules = [night, second_morning, first_morning]
-
-    assert selected_schedule(schedules, _qualified_history(29, 8), tick, tick) is night
-    assert selected_schedule(schedules, _qualified_history(28, 8), tick, tick) is first_morning
+    assert selected_schedule(schedules, records, first_tick, first_tick) is first
+    assert selected_schedule(schedules, records, first_tick, _beijing(10, 51)) is later
+    assert selected_schedule(schedules, records, later_tick, later_tick) is later
 
 
-def test_any_plan_is_fallback_until_its_configured_total_is_met():
-    morning = _plan(1, "06:45")
-    any_time = _plan(2, "06:45", "any", target=31)
-    tick = _beijing(6, 45)
-    schedules = [morning, any_time]
+def test_configured_goals_above_thirty_are_used_and_ties_follow_time_and_id():
+    first = _plan(1, "09:45", FIRST_WINDOW, target=40)
+    same_time = _plan(2, "09:45", FIRST_WINDOW, target=40)
+    later = _plan(3, "13:15", LATER_WINDOW, target=10)
+    tick = _beijing(9, 45)
+    schedules = [later, same_time, first]
 
-    assert selected_schedule(schedules, _qualified_history(29, 0), tick, tick) is morning
-    assert selected_schedule(schedules, _qualified_history(30, 0), tick, tick) is any_time
-    assert selected_schedule(schedules, _qualified_history(30, 1), tick, tick) is None
+    assert selected_schedule(schedules, _qualified_history(39, 8), tick, tick) is later
+    assert selected_schedule(schedules, _qualified_history(38, 8), tick, tick) is first
+
+
+def test_unrestricted_plan_counts_all_cloud_qualified_records():
+    first = _plan(1, "09:45", FIRST_WINDOW, target=30)
+    unrestricted = _plan(2, "09:45", target=33)
+    tick = _beijing(9, 45)
+    schedules = [first, unrestricted]
+    records = _qualified_history(31, 0)
+    records.append({"qualified": True})
+
+    assert selected_schedule(schedules, records, tick, tick) is unrestricted
+    records.append({"qualified": True})
+    assert selected_schedule(schedules, records, tick, tick) is None
 
 
 def test_stale_slot_cannot_execute_after_beijing_midnight():
-    plan = _plan(1, "23:59", "any")
+    plan = _plan(1, "23:59")
     tick = _beijing(23, 59)
 
     assert selected_schedule([plan], [], tick, tick) is plan

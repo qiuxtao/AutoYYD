@@ -15,11 +15,6 @@ from base64 import b64encode, b64decode
 from gmssl import sm4, func
 import traceback
 
-MORNING_WINDOW = ("06:30", "07:50")
-NIGHT_WINDOW = ("19:00", "20:30")
-MORNING_TARGET_RUNS = 30
-NIGHT_TARGET_RUNS = 30
-TOTAL_TARGET_RUNS = 60
 BEIJING_TIMEZONE = pytz.timezone("Asia/Shanghai")
 RUN_START_FIELDS = ("recordStartTime", "startTime")
 RUN_END_FIELDS = ("recordEndTime", "endTime")
@@ -193,37 +188,6 @@ class YunCore:
             return req.text
 
     @staticmethod
-    def _extract_minutes_of_day(time_str: Optional[str]) -> Optional[int]:
-        """从任意日期时间字符串中提取 HH:MM 并转换为当日分钟数 [0, 1440)。"""
-        if not time_str:
-            return None
-        s = str(time_str).strip()
-        m = re.search(r'(?:^|\s|T)(\d{1,2}):(\d{2})(?::\d{2})?', s)
-        if not m:
-            return None
-        hh = int(m.group(1))
-        mm = int(m.group(2))
-        if 0 <= hh < 24 and 0 <= mm < 60:
-            return hh * 60 + mm
-        return None
-
-    @staticmethod
-    def resolve_schedule_period(target_time: Optional[str], run_period: Optional[str] = "auto") -> str:
-        """解析计划任务所属时段: 'morning' / 'night' / 'any'。"""
-        explicit = (run_period or "auto").strip().lower()
-        if explicit in ("morning", "night", "any"):
-            return explicit
-        mins = YunCore._extract_minutes_of_day(target_time)
-        if mins is None:
-            return "any"
-        # 与学校规定窗口及控制台提示保持一致：06:30—07:50 归为晨跑，19:00—20:30 归为夜跑
-        if 6 * 60 + 30 <= mins <= 7 * 60 + 50:
-            return "morning"
-        if 19 * 60 <= mins <= 20 * 60 + 30:
-            return "night"
-        return "any"
-
-    @staticmethod
     def is_run_record_qualified(record: dict) -> bool:
         """判断云端单条跑步记录是否合格。"""
         return YunCore.record_qualification(record) == "qualified"
@@ -331,109 +295,15 @@ class YunCore:
         return qualified_ids - conflicting_ids, pending or bool(conflicting_ids)
 
     @staticmethod
-    def classify_run_record_period(record: dict) -> str:
-        """按开始/结束时间将云端跑步记录分类为 'morning' / 'night' / 'other'。"""
-        if not isinstance(record, dict):
-            return "other"
-        for key in ("recordStartTime", "startTime", "recordEndTime", "endTime", "createTime", "recordTime", "recordDate"):
-            mins = YunCore._extract_minutes_of_day(record.get(key))
-            if mins is not None:
-                # 晨跑窗口 06:30-07:50（含前后余量 05:30-09:00）
-                if 5 * 60 + 30 <= mins <= 9 * 60:
-                    return "morning"
-                # 夜跑窗口 19:00-20:30（含前后余量 18:00-21:30）
-                if 18 * 60 <= mins <= 21 * 60 + 30:
-                    return "night"
-                return "other"
-        hint_text = " ".join(
-            str(record.get(k) or "") for k in ("raName", "runName", "typeName", "periodName", "timePeriod", "raType")
-        ).lower()
-        if any(kw in hint_text for kw in ("晨", "早", "morning")):
-            return "morning"
-        if any(kw in hint_text for kw in ("夜", "晚", "night")):
-            return "night"
-        return "other"
-
-    @staticmethod
     def summarize_term_runs(records: Optional[List[dict]]) -> dict:
-        """按晨跑/夜跑规则统计当前学期跑次分布与有效进度。"""
+        """统计云端学期记录总数和已确认合格的次数。"""
         records = records if isinstance(records, list) else []
-        raw_qualified = 0
-        morning_qualified = 0
-        night_qualified = 0
-        other_qualified = 0
-
-        for r in records:
-            if not YunCore.is_run_record_qualified(r):
-                continue
-            raw_qualified += 1
-            period = YunCore.classify_run_record_period(r)
-            if period == "morning":
-                morning_qualified += 1
-            elif period == "night":
-                night_qualified += 1
-            else:
-                other_qualified += 1
-
-        effective_qualified = (
-            min(morning_qualified, MORNING_TARGET_RUNS)
-            + min(night_qualified, NIGHT_TARGET_RUNS)
-            + other_qualified
-        )
         return {
             "total_runs": len(records),
-            "raw_qualified_runs": raw_qualified,
-            "morning_qualified": morning_qualified,
-            "night_qualified": night_qualified,
-            "other_qualified": other_qualified,
-            "effective_qualified": effective_qualified,
-            "morning_target": MORNING_TARGET_RUNS,
-            "night_target": NIGHT_TARGET_RUNS,
-            "total_target": TOTAL_TARGET_RUNS,
+            "raw_qualified_runs": sum(YunCore.is_run_record_qualified(record) for record in records),
         }
 
-    @staticmethod
-    def _select_cralist_entry(cralist: List[dict], expected_period: str = "any") -> dict:
-        """当服务端下发多条跑步规则（如同时含晨跑/夜跑）时，匹配对应时段项。"""
-        if not cralist:
-            raise ValueError("cralist is empty")
-        if len(cralist) == 1 or expected_period not in ("morning", "night"):
-            return cralist[0]
-
-        morning_kws = ("晨", "早", "morning")
-        night_kws = ("夜", "晚", "night")
-        target_kws = morning_kws if expected_period == "morning" else night_kws
-
-        for item in cralist:
-            if not isinstance(item, dict):
-                continue
-            text_parts = []
-            for k, v in item.items():
-                if k == "points":
-                    continue
-                if isinstance(v, (str, int, float)):
-                    text_parts.append(str(v))
-            joined = " ".join(text_parts).lower()
-            if any(kw in joined for kw in target_kws):
-                return item
-
-        # 二级匹配：尝试检查 item 中的时间字段是否落在晨跑或夜跑区间
-        for item in cralist:
-            if not isinstance(item, dict):
-                continue
-            for k, v in item.items():
-                if k == "points" or not isinstance(v, str):
-                    continue
-                mins = YunCore._extract_minutes_of_day(v)
-                if mins is not None:
-                    if expected_period == "morning" and (5 * 60 + 30 <= mins <= 9 * 60):
-                        return item
-                    if expected_period == "night" and (18 * 60 <= mins <= 21 * 60 + 30):
-                        return item
-
-        return cralist[0]
-
-    async def init_run_info(self, expected_period: str = "any"):
+    async def init_run_info(self):
         try:
             resp = await self.default_post("/run/getHomeRunInfo", "")
             data = json.loads(resp)
@@ -445,7 +315,7 @@ class YunCore:
             if not cralist:
                 return False, "No running task list available from server."
                 
-            run_data = self._select_cralist_entry(cralist, expected_period=expected_period)
+            run_data = cralist[0]
             self.raType = run_data['raType']
             self.raId = run_data['id']
             self.school_id = run_data.get('schoolId', self.school_id)

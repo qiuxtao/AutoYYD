@@ -32,7 +32,7 @@ def runner(tmp_path, monkeypatch):
         def __init__(self, *args):
             self.crsRunRecordId = None
 
-        async def init_run_info(self, expected_period="any"):
+        async def init_run_info(self):
             return True, ""
 
         async def get_automatic_run_history(self, day, *, terms=None):
@@ -68,12 +68,16 @@ def runner(tmp_path, monkeypatch):
         user = models.User(username="profile", school_id="school", yun_username="account", daily_run_limit=1)
         db.add(user)
         db.flush()
-        morning = models.Schedule(user_id=user.id, target_time="06:45", run_period="morning", is_active=True)
-        night = models.Schedule(user_id=user.id, target_time="19:15", run_period="night", is_active=True)
-        db.add_all([morning, night])
+        first = models.Schedule(user_id=user.id, target_time="06:45", is_active=True, custom_periods=[
+            {"name": "First window", "start": "06:05", "end": "07:30", "trigger_time": "06:45", "target": 6},
+        ])
+        later = models.Schedule(user_id=user.id, target_time="19:15", is_active=True, custom_periods=[
+            {"name": "Later window", "start": "18:45", "end": "20:55", "trigger_time": "19:15", "target": 6},
+        ])
+        db.add_all([first, later])
         db.flush()
         scenario.account, scenario.user_id = account_key(user), user.id
-        scenario.morning_id, scenario.night_id = morning.id, night.id
+        scenario.first_id, scenario.later_id = first.id, later.id
         db.commit()
 
     def run(schedule_id, automatic=True):
@@ -88,7 +92,7 @@ def runner(tmp_path, monkeypatch):
 
 def test_existing_cloud_qualification_stops_auto_but_manual_stream_starts(runner):
     runner.history = (True, [{"id": "app", "startTime": "2026-11-24 06:30:00", "qualified": 1}])
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 0
     with runner.sessions() as db:
         assert confirmed_count(db, runner.account, runner.now.date()) == 1
@@ -102,7 +106,7 @@ def test_existing_cloud_qualification_stops_auto_but_manual_stream_starts(runner
     app.dependency_overrides[database.get_db] = testing_db
     app.dependency_overrides[check_admin] = lambda: True
     with TestClient(app) as client:
-        response = client.get("/api/runs/execute_stream", params={"schedule_id": runner.morning_id, "auto_start": True})
+        response = client.get("/api/runs/execute_stream", params={"schedule_id": runner.first_id, "auto_start": True})
     assert response.status_code == 200
     assert runner.starts == 1
     assert runner.reads == [runner.now.date()]
@@ -111,32 +115,32 @@ def test_existing_cloud_qualification_stops_auto_but_manual_stream_starts(runner
 
 def test_failed_cloud_lookup_does_not_start(runner):
     runner.history = (False, "service unavailable")
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 0
-    assert tasks.automatic_waiting_status(runner.morning_id, runner.now.date()) == "pending"
+    assert tasks.automatic_waiting_status(runner.first_id, runner.now.date()) == "pending"
     with runner.sessions() as db:
         assert get_day(db, runner.account, runner.now.date()) is None
 
 
 def test_unknown_start_blocks_later_slot_and_expires_next_business_day(runner):
     runner.timeout = True
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 1
     with runner.sessions() as db:
         assert get_day(db, runner.account, runner.now.date()).state == "pending"
 
     runner.now = runner.now.replace(hour=19, minute=15)
-    runner.run(runner.night_id)
+    runner.run(runner.later_id)
     assert runner.starts == 1
 
     runner.now = (runner.now + timedelta(days=1)).replace(hour=6, minute=45)
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 2
 
 
 def test_verified_unqualified_start_allows_the_later_slot(runner):
     runner.remote_id = "first"
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 1
 
     runner.now = runner.now.replace(hour=19, minute=15)
@@ -145,7 +149,7 @@ def test_verified_unqualified_start_allows_the_later_slot(runner):
         "endTime": "2026-11-24 07:00:00", "qualifiedStatus": "不合格",
     }])
     runner.remote_id = "second"
-    runner.run(runner.night_id)
+    runner.run(runner.later_id)
     assert runner.starts == 2
     with runner.sessions() as db:
         row = get_day(db, runner.account, runner.now.date())
@@ -158,12 +162,12 @@ def test_cloud_start_after_midnight_holds_original_slot_without_continuing(runne
     runner.remote_id = "midnight"
     runner.start_time = "2026-11-25 00:00:01"
     with runner.sessions() as db:
-        schedule = db.get(models.Schedule, runner.morning_id)
-        schedule.run_period = "any"
+        schedule = db.get(models.Schedule, runner.first_id)
+        schedule.custom_periods = None
         schedule.target_time = "23:59"
         db.commit()
 
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 1
     with runner.sessions() as db:
         row = get_day(db, runner.account, runner.now.date())
@@ -172,7 +176,7 @@ def test_cloud_start_after_midnight_holds_original_slot_without_continuing(runne
         assert "实际起跑日期" in db.query(models.RunLog).one().message
 
 
-def test_due_morning_waits_for_night_with_larger_deficit(runner, monkeypatch):
+def test_due_task_waits_for_later_task_with_larger_deficit(runner, monkeypatch):
     jobs = []
     monkeypatch.setattr(tasks.scheduler, "add_job", lambda *args, **kwargs: jobs.append((args, kwargs)))
     runner.history = (True, [{"id": "previous", "startTime": "2026-11-23 06:45:00", "qualified": True}])
@@ -181,7 +185,7 @@ def test_due_morning_waits_for_night_with_larger_deficit(runner, monkeypatch):
     (callback,), scheduled = jobs.pop()
     asyncio.run(callback(*scheduled["args"]))
     assert not jobs
-    assert tasks.automatic_waiting_status(runner.morning_id, runner.now.date()) == "waiting"
+    assert tasks.automatic_waiting_status(runner.first_id, runner.now.date()) == "waiting"
 
     runner.now = runner.now.replace(hour=19, minute=15)
     tasks.scan_and_run_schedules()
@@ -190,9 +194,9 @@ def test_due_morning_waits_for_night_with_larger_deficit(runner, monkeypatch):
     (callback, trigger), scheduled = jobs.pop()
     assert trigger == "date"
     assert callback is tasks.run_job_for_user
-    assert scheduled["args"] == [runner.user_id, runner.night_id]
+    assert scheduled["args"] == [runner.user_id, runner.later_id]
     assert scheduled["kwargs"]["automatic"].slot == runner.now
-    assert tasks.automatic_waiting_status(runner.morning_id, runner.now.date()) is None
+    assert tasks.automatic_waiting_status(runner.first_id, runner.now.date()) is None
 
 
 def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, monkeypatch):
@@ -201,9 +205,9 @@ def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, mon
         {"name": "午休", "start": "11:30", "end": "13:30", "trigger_time": "12:15", "target": 5},
     ]
     with runner.sessions() as db:
-        schedule = db.get(models.Schedule, runner.morning_id)
+        schedule = db.get(models.Schedule, runner.first_id)
         schedule.custom_periods = periods
-        db.get(models.Schedule, runner.night_id).is_active = False
+        db.get(models.Schedule, runner.later_id).is_active = False
         db.commit()
 
     jobs = []
@@ -213,7 +217,7 @@ def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, mon
     (callback,), scheduled = jobs.pop()
     asyncio.run(callback(*scheduled["args"]))
     assert not jobs
-    assert tasks.automatic_waiting_status(runner.morning_id, runner.now.date()) == "waiting"
+    assert tasks.automatic_waiting_status(runner.first_id, runner.now.date()) == "waiting"
 
     runner.now = runner.now.replace(hour=12, minute=15)
     tasks.scan_and_run_schedules()
@@ -222,27 +226,27 @@ def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, mon
     (callback, trigger), scheduled = jobs.pop()
     assert trigger == "date"
     assert callback is tasks.run_job_for_user
-    assert scheduled["args"] == [runner.user_id, runner.morning_id]
+    assert scheduled["args"] == [runner.user_id, runner.first_id]
     asyncio.run(callback(*scheduled["args"], **scheduled["kwargs"]))
     assert runner.starts == 1
 
-    tasks.add_log(runner.user_id, "Success", "first period met", runner.morning_id, term_qualified_minutes={"06:45": 2})
+    tasks.add_log(runner.user_id, "Success", "first period met", runner.first_id, term_qualified_minutes={"06:45": 2})
     with runner.sessions() as db:
-        assert db.get(models.Schedule, runner.morning_id).is_active
+        assert db.get(models.Schedule, runner.first_id).is_active
     tasks.add_log(
-        runner.user_id, "Success", "all periods met", runner.morning_id,
+        runner.user_id, "Success", "all periods met", runner.first_id,
         term_qualified_minutes={"06:45": 2, "12:15": 5},
     )
     with runner.sessions() as db:
-        assert db.get(models.Schedule, runner.morning_id).last_run_status == "已达标"
-        assert not db.get(models.Schedule, runner.morning_id).is_active
+        assert db.get(models.Schedule, runner.first_id).last_run_status == "已达标"
+        assert not db.get(models.Schedule, runner.first_id).is_active
 
 
 @pytest.mark.parametrize(("window_start", "window_end"), [("23:00", "01:00"), ("00:00", "23:59")])
 def test_late_custom_window_delay_stays_on_trigger_business_date(runner, monkeypatch, window_start, window_end):
     runner.now = runner.now.replace(hour=23, minute=55)
     with runner.sessions() as db:
-        schedule = db.get(models.Schedule, runner.morning_id)
+        schedule = db.get(models.Schedule, runner.first_id)
         schedule.random_delay_minutes = 20
         schedule.custom_periods = [
             {"name": "晚间任务", "start": window_start, "end": window_end, "trigger_time": "23:55", "target": 10},
@@ -259,10 +263,10 @@ def test_late_custom_window_delay_stays_on_trigger_business_date(runner, monkeyp
 def test_unlimited_plain_tasks_both_run_without_history_lookup(runner, monkeypatch):
     with runner.sessions() as db:
         db.get(models.User, runner.user_id).daily_run_limit = 0
-        morning = db.get(models.Schedule, runner.morning_id)
-        night = db.get(models.Schedule, runner.night_id)
-        morning.run_period = night.run_period = "any"
-        night.target_time = morning.target_time
+        first = db.get(models.Schedule, runner.first_id)
+        later = db.get(models.Schedule, runner.later_id)
+        first.custom_periods = later.custom_periods = None
+        later.target_time = first.target_time
         db.commit()
 
     jobs = []
@@ -285,16 +289,16 @@ def test_unlimited_plain_tasks_both_run_without_history_lookup(runner, monkeypat
 def test_two_record_limit_counts_cloud_ids_once_and_stops_third_start(runner):
     with runner.sessions() as db:
         db.get(models.User, runner.user_id).daily_run_limit = 2
-        for schedule_id in (runner.morning_id, runner.night_id):
-            db.get(models.Schedule, schedule_id).run_period = "any"
-        noon = models.Schedule(user_id=runner.user_id, target_time="12:00", run_period="any", is_active=True)
+        for schedule_id in (runner.first_id, runner.later_id):
+            db.get(models.Schedule, schedule_id).custom_periods = None
+        noon = models.Schedule(user_id=runner.user_id, target_time="12:00", is_active=True)
         db.add(noon)
         db.flush()
         noon_id = noon.id
         db.commit()
 
     runner.remote_id = "first"
-    runner.run(runner.morning_id)
+    runner.run(runner.first_id)
     assert runner.starts == 1
 
     first = {"id": "first", "startTime": "2026-11-24 06:45:00", "qualified": 1}
@@ -309,7 +313,7 @@ def test_two_record_limit_counts_cloud_ids_once_and_stops_third_start(runner):
     second = {"id": "second", "startTime": "2026-11-24 12:00:00", "qualified": 1}
     runner.history = (True, [first, second])
     runner.now = runner.now.replace(hour=19, minute=15)
-    runner.run(runner.night_id)
+    runner.run(runner.later_id)
     assert runner.starts == 2
     with runner.sessions() as db:
         assert confirmed_count(db, runner.account, runner.now.date()) == 2

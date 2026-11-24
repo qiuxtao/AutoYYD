@@ -299,38 +299,9 @@
                     const tbody = document.getElementById('historyTableBody');
                     let termHtml = '<div>';
 
-                    let totalRuns = result.data ? result.data.length : 0;
-                    let qualifiedRuns = 0;
-                    let morningRuns = 0;
-                    let nightRuns = 0;
-                    if (result.summary) {
-                        totalRuns = result.summary.total_runs != null ? result.summary.total_runs : totalRuns;
-                        qualifiedRuns = result.summary.raw_qualified_runs != null ? result.summary.raw_qualified_runs : qualifiedRuns;
-                        morningRuns = result.summary.morning_qualified || 0;
-                        nightRuns = result.summary.night_qualified || 0;
-                    } else if (result.data) {
-                        result.data.forEach(run => {
-                            const q = run.qualified;
-                            const iq = run.isQualified;
-                            const qs = run.qualifiedStatus;
-                            const ok = (q == 1 || q == "1" || q === true ||
-                                iq == 1 || iq == "1" || iq === true ||
-                                qs == 1 || qs == "1" || qs === "合格");
-                            if (ok) {
-                                qualifiedRuns++;
-                                if (run.run_period === 'morning') morningRuns++;
-                                else if (run.run_period === 'night') nightRuns++;
-                            }
-                        });
-                    }
-
                     document.getElementById('termStats').style.display = 'flex';
-                    document.getElementById('termTotalRuns').innerText = totalRuns;
-                    document.getElementById('termQualifiedCount').innerText = qualifiedRuns;
-                    const morningEl = document.getElementById('termMorningCount');
-                    const nightEl = document.getElementById('termNightCount');
-                    if (morningEl) morningEl.innerText = morningRuns;
-                    if (nightEl) nightEl.innerText = nightRuns;
+                    document.getElementById('termTotalRuns').innerText = result.summary?.total_runs ?? 0;
+                    document.getElementById('termQualifiedCount').innerText = result.summary?.raw_qualified_runs ?? 0;
 
                     if (!result.data || result.data.length === 0) {
                         termHtml += `<div class="empty-state" style="padding:20px;">该学期尚无相关打卡记录</div>`;
@@ -343,14 +314,6 @@
                                 let parts = rtime.split(" ");
                                 displayTime = `<div>${parts[0]}</div><div style="color:var(--text-secondary); font-size:0.9em; margin-top:2px;">${parts[1]}</div>`;
                             }
-                            let periodBadge = '';
-                            if (run.run_period === 'morning') {
-                                periodBadge = '<div style="margin-top:3px;"><span style="display:inline-block; font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(251,191,36,0.16); color:#fbbf24; border:1px solid rgba(251,191,36,0.3);">☀️ 晨跑</span></div>';
-                            } else if (run.run_period === 'night') {
-                                periodBadge = '<div style="margin-top:3px;"><span style="display:inline-block; font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(129,140,248,0.16); color:#818cf8; border:1px solid rgba(129,140,248,0.3);">🌙 夜跑</span></div>';
-                            }
-                            displayTime += periodBadge;
-
                             let rawDur = run.duration || 0;
                             let durDisplay = (rawDur === 0) ? '<span style="color:var(--text-secondary); font-size:0.9em;">待补全</span>' : (Math.floor(rawDur / 60) + "分" + (rawDur % 60) + "秒");
 

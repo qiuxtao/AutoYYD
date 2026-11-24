@@ -117,9 +117,9 @@ async def edit_user(
             user.term_runs_updated_at = None
             user.current_term_name = ""
             user.current_qualified_runs = 0
-            user.current_morning_runs = 0
-            user.current_night_runs = 0
             user.current_total_runs = 0
+            user.term_sync_status = "pending"
+            user.term_sync_error = ""
         if yun_password:
             user.yun_password = yun_password
             

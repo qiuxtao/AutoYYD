@@ -43,14 +43,12 @@ class User(Base):
     push_group_id = Column(Integer, ForeignKey('push_groups.id'), nullable=True)
 
     # 学期跑次统计缓存
-    current_qualified_runs = Column(Integer, default=0) # 当前学期有效合格跑次
-    current_morning_runs = Column(Integer, default=0)   # 当前学期晨跑合格跑次
-    current_night_runs = Column(Integer, default=0)     # 当前学期夜跑合格跑次
+    current_qualified_runs = Column(Integer, default=0) # 当前学期云端合格跑次
     current_total_runs = Column(Integer, default=0)     # 当前学期总跑次
     term_qualified_minutes = Column(JSON(none_as_null=True), nullable=True)  # 合格记录按 HH:MM 缓存，NULL 表示未同步
     current_term_name = Column(String, default="")      # 当前学期名称
     term_runs_updated_at = Column(DateTime, nullable=True) # 上次同步时间
-    term_sync_status = Column(String, default="success")   # 同步状态: success / failed
+    term_sync_status = Column(String, default="success")   # 同步状态: success / failed / pending
     term_sync_error = Column(String, default="")           # 同步失败具体原因
 
     # 外键关联
@@ -75,7 +73,7 @@ class UserFace(Base):
     contrast = Column(Float, default=0.0)        # 质检对比度分
     is_qualified = Column(Boolean, default=True) # 是否达标
     check_detail = Column(Text, default="")      # 质检指标 JSON
-    scene_type = Column(String(20), default="morning") # 适用时段: 'morning' (晨跑), 'night' (夜跑)
+    scene_type = Column(String(20), default="morning") # 照片场景: 'morning' (白天), 'night' (夜间)
     use_count = Column(Integer, default=0)          # 累计核验使用次数
     last_used_at = Column(DateTime, nullable=True)  # 最近一次核验使用时间
     created_at = Column(DateTime, default=datetime.now)
@@ -123,8 +121,6 @@ class Schedule(Base):
     # 限制的目标运行次数 (0 表示无限制)
     target_run_count = Column(Integer, default=0)
 
-    # 跑步时段: 'morning' (晨跑), 'night' (夜跑), 'any' (不限), 'auto' (按时间自动推导)
-    run_period = Column(String(20), default="auto")
     custom_periods = Column(JSON(none_as_null=True), nullable=True)  # 独立时段、触发时间和目标次数
     
     # 最新一次执行状态记录

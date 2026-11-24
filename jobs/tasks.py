@@ -112,36 +112,17 @@ def stop_job_by_schedule_id(schedule_id: int) -> bool:
 
 def clamp_delay_for_period(
     now_dt: datetime.datetime,
-    run_period: str,
     delay_minutes: int,
     est_run_minutes: int = 16,
     *,
     custom_period: TaskPeriod | None = None,
 ) -> int:
-    """将随机延迟上限裁剪到学校规定跑步时间窗的安全起跑范围内，防止超时无效。
-
-    - 晨跑窗 06:30—07:50：最晚安全起跑 = 07:50 - est_run_minutes
-    - 夜跑窗 19:00—20:30：最晚安全起跑 = 20:30 - est_run_minutes
-    """
+    """在配置的运行窗口内为预计跑步耗时预留时间。"""
     requested_max = max(0, int(delay_minutes or 0) * 60)
-    if requested_max <= 0:
-        return 0
-
-    period = (run_period or "any").strip().lower()
-    if custom_period and custom_period.covers_full_day:
-        return requested_max
-    if custom_period:
-        window_end = custom_period.closing_at(now_dt)
-    elif period == "morning":
-        window_end = now_dt.replace(hour=7, minute=50, second=0, microsecond=0)
-    elif period == "night":
-        window_end = now_dt.replace(hour=20, minute=30, second=0, microsecond=0)
-    else:
+    if not requested_max or custom_period is None or custom_period.covers_full_day:
         return requested_max
 
-    latest_safe_start = window_end - datetime.timedelta(minutes=max(0, int(est_run_minutes)))
-    if now_dt >= latest_safe_start:
-        return 0
+    latest_safe_start = custom_period.closing_at(now_dt) - datetime.timedelta(minutes=max(0, int(est_run_minutes)))
     max_safe_seconds = int((latest_safe_start - now_dt).total_seconds())
     return min(requested_max, max(0, max_safe_seconds))
 
@@ -194,13 +175,6 @@ def mark_face_used(face_id: int) -> None:
         db.close()
 
 
-def _period_display_label(period: str) -> str:
-    return {
-        "morning": "☀️ 晨跑 (06:30-07:50)",
-        "night": "🌙 夜跑 (19:00-20:30)",
-    }.get(period, "🔄 不限时段")
-
-
 def add_log(
     user_id: int, 
     status: str, 
@@ -211,9 +185,6 @@ def add_log(
     mileage: float = None,
     duration: float = None,
     route_name: str = None,
-    effective_period: str = None,
-    morning_qualified_runs: int = None,
-    night_qualified_runs: int = None,
     term_qualified_minutes: dict[str, int] | None = None,
 ):
     db = SessionLocal()
@@ -254,24 +225,10 @@ def add_log(
                     ):
                         sched.is_active = False
                         sched.last_run_status = "已达标"
-                elif status == "Success" and target_count > 0:
-                    sched_period = effective_period or YunCore.resolve_schedule_period(
-                        sched.target_time, getattr(sched, 'run_period', 'auto')
-                    )
-                    if sched_period == "morning" and morning_qualified_runs is not None:
-                        period_count = morning_qualified_runs
-                    elif sched_period == "night" and night_qualified_runs is not None:
-                        period_count = night_qualified_runs
-                    else:
-                        period_count = current_qualified_runs
-
-                    if period_count is not None and period_count >= target_count:
+                elif status == "Success" and target_count > 0 and current_qualified_runs is not None:
+                    if current_qualified_runs >= target_count:
                         sched.is_active = False
                         sched.last_run_status = "已达标"
-                        logger.info(
-                            f"计划 #{sched_id} [{_period_display_label(sched_period)}] "
-                            f"已达成目标次数 ({period_count}/{target_count}次)，已自动停用。"
-                        )
         db.commit()
     except Exception as e:
         logger.error(f"写入打卡日志失败: {e}")
@@ -355,13 +312,10 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         username_val = user.username
         task_state["username"] = username_val
 
-        sched_period = "any" if custom_periods else YunCore.resolve_schedule_period(
-            sched.target_time, getattr(sched, "run_period", "auto")
-        )
         if custom_period:
             period_tag = f"{custom_period.name} ({custom_period.start}–{custom_period.end})"
         else:
-            period_tag = _period_display_label(sched_period)
+            period_tag = "自定义时段外" if custom_periods else "不限时段"
 
         # 系统全局日志：仅记录简洁的启动摘要
         logger.info(f"[{user.username}] 启动跑步任务 (计划 #{schedule_id}, 时段: {period_tag}, 模式: {sched.route_type})")
@@ -459,7 +413,6 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         yun_token_val = user.yun_token
         route_type_val = sched.route_type
         user_face_candidates_val = list(valid_face_candidates)
-        sched_period_val = sched_period
 
     except Exception as e:
         error_msg = f"任务准备阶段异常: {e}"
@@ -481,7 +434,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         )
         
         await log_step("正在向云运动服务端请求初始化运动参数...", "INFO")
-        success, msg = await core.init_run_info(expected_period=sched_period_val)
+        success, msg = await core.init_run_info()
         if not success:
             error_msg = f"初始化运行参数失败: {msg}"
             logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
@@ -748,10 +701,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                 # 系统日志只记录最干净的一条成功摘要
                 logger.info(f"[{username_val}] 跑步任务结束: 成功 (时段: {period_tag}, 模式: {route_type_val}, 里程: {mileage:.2f}km, 耗时: {duration:.1f}分钟)")
                 
-                # 获取该用户跑次统计数据（细分晨跑/夜跑与累计合格进度）
-                qualified_runs = 0
-                morning_runs = None
-                night_runs = None
+                qualified_runs = None
                 qualified_minutes = None
                 progress_text = ""
                 try:
@@ -774,9 +724,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                                     )
                             summary = YunCore.summarize_term_runs(h_data)
                             total_runs = summary["total_runs"]
-                            morning_runs = summary["morning_qualified"]
-                            night_runs = summary["night_qualified"]
-                            qualified_runs = summary["effective_qualified"]
+                            qualified_runs = summary["raw_qualified_runs"]
                             qualified_minutes = qualified_minute_counts(h_data)
                             if custom_periods:
                                 progress_text = "\n".join(
@@ -785,11 +733,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                                     for period, count in zip(custom_periods, period_counts(custom_periods, qualified_minutes))
                                 )
                             else:
-                                progress_text = (
-                                    f"☀️ 晨跑合格 {morning_runs}/{summary['morning_target']} 次\n"
-                                    f"🌙 夜跑合格 {night_runs}/{summary['night_target']} 次\n"
-                                    f"🎯 有效累计 {qualified_runs}/{summary['total_target']} 次 (总计 {total_runs} 次)"
-                                )
+                                progress_text = f"本学期合格 {qualified_runs} 次（总计 {total_runs} 次）"
                             await log_step("当前学期统计：" + " | ".join(progress_text.splitlines()), "SUCCESS")
                             # 持久化更新用户学期跑次缓存
                             try:
@@ -797,8 +741,6 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                                     u_obj = db_u.get(User, user_id_val)
                                     if u_obj and account_key(u_obj) == run_account:
                                         u_obj.current_qualified_runs = qualified_runs
-                                        u_obj.current_morning_runs = morning_runs
-                                        u_obj.current_night_runs = night_runs
                                         u_obj.current_total_runs = total_runs
                                         u_obj.current_term_name = curr_term_obj.get('key', current_term)
                                         u_obj.term_qualified_minutes = qualified_minutes
@@ -823,9 +765,6 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                     mileage=mileage,
                     duration=duration,
                     route_name=route_filename,
-                    effective_period=sched_period_val,
-                    morning_qualified_runs=morning_runs,
-                    night_qualified_runs=night_runs,
                     term_qualified_minutes=qualified_minutes,
                 )
                 if target_qq:
@@ -971,7 +910,7 @@ async def evaluate_automatic_schedules(user_id: int, automatic: AutomaticStart):
         return
     schedule = selected.schedule
     max_delay = clamp_delay_for_period(
-        selected.time, selected.period, schedule.random_delay_minutes or 0, custom_period=selected.custom_period,
+        selected.time, schedule.random_delay_minutes or 0, custom_period=selected.custom_period,
     )
     midnight = selected.time.replace(hour=0, minute=0) + datetime.timedelta(days=1)
     max_delay = min(max_delay, int((midnight - selected.time).total_seconds()) - 1)

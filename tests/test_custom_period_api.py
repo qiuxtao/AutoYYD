@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from core import version
 from core.yun import YunCore
+from jobs import tasks
 from jobs.daily_quota import business_now, sync_qualified_records
 from web import models
 from web.database import get_db
@@ -84,6 +85,7 @@ def test_custom_rules_and_history_progress_are_shared_only_within_task(custom_ap
     user_rows = [row for row in results if row["user_id"] == 1]
     assert user_rows[0]["custom_periods"] == [LATE, NOON]
     assert user_rows[0]["target_time"] == "12:15"
+    assert user_rows[0]["target_run_count"] == 0
     assert user_rows[0]["custom_period_progress"] == [1, 1]
     assert user_rows[1]["custom_period_progress"] == [0]
     assert all(row["custom_period_progress"] is None for row in results if row["user_id"] == 2)
@@ -125,48 +127,80 @@ def test_invalid_rules_are_rejected_before_writing_any_schedule(custom_api):
     assert client.get("/api/schedules").json()["data"] == []
 
 
-def test_legacy_single_time_task_is_editable_as_an_all_day_period(custom_api):
+def test_legacy_single_time_requests_save_as_an_all_day_period(custom_api):
     client, _ = custom_api
-    assert _create_task(client, None, target_time="06:45").status_code == 303
+    assert _create_task(client, None, target_time="06:45", target_run_count=41).status_code == 303
     rows = client.get("/api/schedules").json()["data"]
     assert len(rows) == 2
     for row in rows:
         assert row["target_time"] == "06:45"
-        assert row["raw_run_period"] == "any"
-        assert row["target_run_count"] == 0
-        assert row["custom_periods"] is None
-        assert row["editable_periods"] == [{
-            "name": "全天", "start": "00:00", "end": "23:59", "trigger_time": "06:45", "target": 0,
+        assert row["target_run_count"] == 41
+        assert row["custom_periods"] == [{
+            "name": "全天", "start": "00:00", "end": "23:59", "trigger_time": "06:45", "target": 41,
         }]
 
     edited = client.post("/schedules/edit", data={
         "group_id": rows[0]["group_id"],
         "route_type": "route",
         "user_ids": ["1", "2"],
-        "custom_periods": json.dumps(rows[0]["editable_periods"]),
+        "target_time": "19:15",
+        "target_run_count": "27",
     }, follow_redirects=False)
     assert edited.status_code == 303
     updated_rows = client.get("/api/schedules").json()["data"]
     for row in updated_rows:
-        assert row["target_time"] == "06:45"
-        assert row["custom_periods"] == rows[0]["editable_periods"]
-        assert row["editable_periods"] is None
+        assert row["target_time"] == "19:15"
+        assert row["target_run_count"] == 27
+        assert row["custom_periods"] == [{
+            **rows[0]["custom_periods"][0], "trigger_time": "19:15", "target": 27,
+        }]
 
 
-def test_editing_old_presets_exposes_equivalent_period_only_inside_the_window(custom_api):
+def test_schedule_list_exposes_only_custom_period_rules(custom_api):
     client, _ = custom_api
-    first = _create_task(client, None, target_time="06:45", run_period="morning", target_run_count=12)
-    second = _create_task(client, None, target_time="11:45", run_period="night", target_run_count=12)
-    assert first.status_code == second.status_code == 303
-    rows = {row["target_time"]: row for row in client.get("/api/schedules").json()["data"]}
-    assert rows["06:45"]["custom_periods"] is None
-    assert rows["06:45"]["editable_periods"] == [{
-        "name": "晨跑", "start": "06:30", "end": "07:50", "trigger_time": "06:45", "target": 12,
-    }]
-    assert rows["11:45"]["editable_periods"] == [{
-        "name": "全天", "start": "00:00", "end": "23:59", "trigger_time": "11:45", "target": 12,
-    }]
-    assert rows["11:45"]["raw_run_period"] == "night"
+    assert _create_task(client, [NOON]).status_code == 303
+    row = client.get("/api/schedules").json()["data"][0]
+    assert row["custom_periods"] == [NOON]
+    assert row["target_time"] == NOON["trigger_time"]
+    assert row["target_run_count"] == NOON["target"]
+    assert {"run_period", "raw_run_period", "legacy_period_window", "editable_periods"}.isdisjoint(row)
+
+
+def test_saving_valid_period_repairs_previously_disabled_invalid_schedule(custom_api):
+    client, sessions = custom_api
+    assert _create_task(client, None, target_time="11:45", target_run_count=7).status_code == 303
+    with sessions.begin() as db:
+        repair, paused = db.query(models.Schedule).order_by(models.Schedule.user_id).all()
+        group_id = repair.group_id
+        repair.custom_periods = paused.custom_periods = None
+        repair.is_active = paused.is_active = False
+        repair.last_run_status = "配置待修复"
+
+    rows = client.get("/api/schedules").json()["data"]
+    assert all(row["target_time"] == "11:45" and row["target_run_count"] == 7 for row in rows)
+
+    response = client.post("/schedules/edit", data={
+        "group_id": group_id, "route_type": "route", "user_ids": ["1", "2"],
+        "custom_periods": json.dumps([NOON]),
+    }, follow_redirects=False)
+    assert response.status_code == 303
+
+    repaired = {row["user_id"]: row for row in client.get("/api/schedules").json()["data"]}
+    assert repaired[1]["is_active"] and repaired[1]["last_run_status"] == "Pending"
+    assert repaired[1]["custom_periods"] == [NOON]
+    assert not repaired[2]["is_active"]
+
+
+def test_removed_manual_route_and_supported_trigger(custom_api, monkeypatch):
+    client, _ = custom_api
+    assert client.post("/schedules/run", data={"user_id": "1", "group_id": "old"}).status_code == 404
+    assert _create_task(client, [NOON]).status_code == 303
+    job_calls = []
+    monkeypatch.setattr(tasks.scheduler, "add_job", lambda *args, **kwargs: job_calls.append((args, kwargs)))
+    row = client.get("/api/schedules").json()["data"][0]
+    response = client.post("/runs/manual_trigger", data={"schedule_id": str(row["id"])}, follow_redirects=False)
+    assert response.status_code == 303
+    assert job_calls == [((tasks.run_job_for_user,), {"args": [row["user_id"], row["id"]], "misfire_grace_time": 300})]
 
 
 def test_daily_status_uses_account_limit_and_distinct_confirmed_count(custom_api):

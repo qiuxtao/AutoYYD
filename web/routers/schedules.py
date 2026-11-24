@@ -9,38 +9,14 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
-from core.yun import MORNING_TARGET_RUNS, MORNING_WINDOW, NIGHT_TARGET_RUNS, NIGHT_WINDOW, YunCore
+from core.yun import YunCore
 from web import models
 from web.database import get_db
 from web.dependencies import check_admin
 
 router = APIRouter()
 
-_PRESET_PERIODS = {
-    "morning": ("晨跑", MORNING_WINDOW, MORNING_TARGET_RUNS),
-    "night": ("夜跑", NIGHT_WINDOW, NIGHT_TARGET_RUNS),
-}
-
-
-def _editable_legacy_periods(schedule, resolved_period):
-    if schedule.custom_periods:
-        return None
-
-    trigger = schedule.target_time
-    target_count = max(0, schedule.target_run_count or 0)
-    preset = _PRESET_PERIODS.get(resolved_period)
-    if preset:
-        name, (start, end), default_target = preset
-        target = min(target_count, default_target) if target_count else default_target
-        period = TaskPeriod(name, start, end, trigger, target)
-        if period.contains(trigger):
-            return [asdict(period)]
-
-    all_day = TaskPeriod("全天", "00:00", "23:59", trigger, target_count)
-    return [asdict(all_day)] if all_day.contains(trigger) else None
-
-
-def _schedule_period_settings(custom_periods, target_time, run_period, target_run_count):
+def _schedule_period_settings(custom_periods, target_time, target_run_count):
     try:
         decoded_periods = json.loads(custom_periods) if custom_periods and custom_periods.strip() else None
     except ValueError as exc:
@@ -51,17 +27,20 @@ def _schedule_period_settings(custom_periods, target_time, run_period, target_ru
         raise HTTPException(422, detail=str(exc)) from exc
 
     if periods:
-        return min(period.trigger_time for period in periods), "any", 0, periods
+        return periods
 
     if not target_time or not target_time.strip():
         raise HTTPException(422, detail="请填写定时时间。")
     target_time = target_time.strip()
     if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", target_time) is None:
         raise HTTPException(422, detail="定时时间必须使用 HH:MM 格式。")
-    clean_period = (run_period or "any").strip().lower()
-    if clean_period not in ("auto", "morning", "night", "any"):
-        clean_period = "any"
-    return target_time, clean_period, target_run_count, periods
+    return (TaskPeriod("全天", "00:00", "23:59", target_time, max(0, target_run_count)),)
+
+
+def _single_schedule_fields(periods):
+    trigger = min((period.trigger_time for period in periods), default=None)
+    target = periods[0].target if len(periods) == 1 else 0
+    return trigger, target
 
 
 @router.post("/schedules/add")
@@ -72,15 +51,13 @@ async def add_schedule(
     route_type: str = Form(...),
     random_delay_minutes: int = Form(0),
     target_run_count: int = Form(0),
-    run_period: str = Form("any"),
     custom_periods: str | None = Form(None),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
-    target_time, clean_period, target_run_count, periods = _schedule_period_settings(
-        custom_periods, target_time, run_period, target_run_count,
-    )
-    stored_periods = [asdict(period) for period in periods] if periods else None
+    periods = _schedule_period_settings(custom_periods, target_time, target_run_count)
+    target_time, target_run_count = _single_schedule_fields(periods)
+    stored_periods = [asdict(period) for period in periods]
     form_data = await request.form()
     user_ids = form_data.getlist("user_ids")
     run_days_list = form_data.getlist("run_days")
@@ -97,7 +74,6 @@ async def add_schedule(
             run_days=run_days_str,
             random_delay_minutes=random_delay_minutes,
             target_run_count=target_run_count,
-            run_period=clean_period,
             custom_periods=stored_periods,
             last_run_status="Pending",
             is_active=True
@@ -115,15 +91,13 @@ async def edit_schedule_group(
     route_type: str = Form(...),
     random_delay_minutes: int = Form(0),
     target_run_count: int = Form(0),
-    run_period: str = Form("any"),
     custom_periods: str | None = Form(None),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
-    target_time, clean_period, target_run_count, periods = _schedule_period_settings(
-        custom_periods, target_time, run_period, target_run_count,
-    )
-    stored_periods = [asdict(period) for period in periods] if periods else None
+    periods = _schedule_period_settings(custom_periods, target_time, target_run_count)
+    target_time, target_run_count = _single_schedule_fields(periods)
+    stored_periods = [asdict(period) for period in periods]
     form_data = await request.form()
     new_user_ids = set([int(uid) for uid in form_data.getlist("user_ids")])
     run_days_list = form_data.getlist("run_days")
@@ -143,25 +117,16 @@ async def edit_schedule_group(
             s.run_days = run_days_str
             s.random_delay_minutes = random_delay_minutes
             s.target_run_count = target_run_count
-            s.run_period = clean_period
             s.custom_periods = stored_periods
-            if s.last_run_status == "已达标" and periods and period_settings_changed:
+            if s.last_run_status == "配置待修复":
+                s.is_active = True
+                s.last_run_status = "Pending"
+            elif s.last_run_status == "已达标" and period_settings_changed:
                 minute_counts = s.user.term_qualified_minutes if s.user else None
                 if minute_counts is None or any(
                     period.target == 0 or count < period.target
                     for period, count in zip(periods, period_counts(periods, minute_counts))
                 ):
-                    s.is_active = True
-                    s.last_run_status = "Pending"
-            elif s.last_run_status == "已达标" and not periods:
-                resolved_period = YunCore.resolve_schedule_period(target_time, clean_period)
-                if resolved_period == "morning":
-                    current_period_runs = (getattr(s.user, "current_morning_runs", 0) or 0) if s.user else 0
-                elif resolved_period == "night":
-                    current_period_runs = (getattr(s.user, "current_night_runs", 0) or 0) if s.user else 0
-                else:
-                    current_period_runs = (getattr(s.user, "current_qualified_runs", 0) or 0) if s.user else 0
-                if target_run_count == 0 or target_run_count > current_period_runs:
                     s.is_active = True
                     s.last_run_status = "Pending"
             
@@ -175,7 +140,6 @@ async def edit_schedule_group(
             run_days=run_days_str,
             random_delay_minutes=random_delay_minutes,
             target_run_count=target_run_count,
-            run_period=clean_period,
             custom_periods=stored_periods,
             last_run_status="Pending",
             is_active=True
@@ -367,19 +331,6 @@ async def manual_trigger_single(
         )
     return RedirectResponse(url="/", status_code=303)
 
-@router.post("/schedules/run")
-async def run_schedule(
-    user_id: int = Form(...),
-    group_id: str = Form(""),
-    db: Session = Depends(get_db),
-    _: bool = Depends(check_admin)
-):
-    from jobs.tasks import run_job_for_user
-    import threading
-    t = threading.Thread(target=run_job_for_user, args=(user_id, group_id))
-    t.start()
-    return RedirectResponse(url="/", status_code=303)
-
 @router.post("/schedules/delete_group")
 async def delete_schedule_group(group_id: str = Form(...), db: Session = Depends(get_db), _: bool = Depends(check_admin)):
     scheds = db.query(models.Schedule).filter(models.Schedule.group_id == group_id).all()
@@ -463,29 +414,25 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
             else:
                 hold_status = daily_statuses.get(account) if daily_limit > 0 else None
                 auto_status = hold_status or automatic_waiting_status(s.id, business_date)
-            raw_period = getattr(s, 'run_period', 'auto') or 'auto'
-            resolved_period = YunCore.resolve_schedule_period(s.target_time, raw_period)
+            periods = parse_task_periods(s.custom_periods)
+            target_time, target_run_count = _single_schedule_fields(periods)
+            if not periods:
+                target_time, target_run_count = s.target_time, s.target_run_count or 0
             minute_counts = user.term_qualified_minutes if user else None
             custom_progress = (
-                period_counts(parse_task_periods(s.custom_periods), minute_counts)
-                if s.custom_periods and minute_counts is not None else None
+                period_counts(periods, minute_counts) if periods and minute_counts is not None else None
             )
             results.append({
                 "id": s.id,
                 "user_id": s.user_id,
                 "username": s.user.username if s.user else "Unknown",
-                "target_time": s.target_time,
+                "target_time": target_time,
                 "route_type": s.route_type,
                 "random_delay_minutes": s.random_delay_minutes,
-                "target_run_count": getattr(s, 'target_run_count', 0),
-                "run_period": resolved_period,
-                "raw_run_period": raw_period,
+                "target_run_count": target_run_count,
                 "custom_periods": s.custom_periods,
                 "custom_period_progress": custom_progress,
-                "editable_periods": _editable_legacy_periods(s, resolved_period),
                 "current_qualified_runs": (getattr(s.user, 'current_qualified_runs', 0) or 0) if s.user else 0,
-                "current_morning_runs": (getattr(s.user, 'current_morning_runs', 0) or 0) if s.user else 0,
-                "current_night_runs": (getattr(s.user, 'current_night_runs', 0) or 0) if s.user else 0,
                 "current_total_runs": (getattr(s.user, 'current_total_runs', 0) or 0) if s.user else 0,
                 "current_term_name": getattr(s.user, 'current_term_name', '') if s.user else '',
                 "term_sync_status": getattr(s.user, 'term_sync_status', 'success') if s.user else 'success',
@@ -511,7 +458,6 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
     import time
     from datetime import datetime as _dt
     from core.auth import AuthManager
-    from core.yun import YunCore
 
     users = db.query(models.User).all()
     config = models.get_or_create_system_config(db)
@@ -587,12 +533,8 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
 
                 if s2 and isinstance(data, list):
                     summary = YunCore.summarize_term_runs(data)
-                    qualified = summary["effective_qualified"]
-                    morning_q = summary["morning_qualified"]
-                    night_q = summary["night_qualified"]
+                    qualified = summary["raw_qualified_runs"]
                     u.current_qualified_runs = qualified
-                    u.current_morning_runs = morning_q
-                    u.current_night_runs = night_q
                     u.current_total_runs = summary["total_runs"]
                     u.term_qualified_minutes = qualified_minute_counts(data)
                     u.current_term_name = curr_term_obj.get('key', curr_term)
@@ -604,8 +546,6 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
                         "user_id": u.id,
                         "username": u.username,
                         "qualified": qualified,
-                        "morning": morning_q,
-                        "night": night_q,
                         "total": summary["total_runs"],
                     })
                     return

@@ -45,7 +45,7 @@ def get_face_detector():
 
 
 def infer_scene_from_brightness(brightness: float, face_brightness: Optional[float] = None) -> str:
-    """根据全局平均亮度与局部人脸亮度差推算照片所属时段（'morning' 或 'night'）。"""
+    """根据全局与人脸亮度推断照片光线是白天还是夜间。"""
     if brightness < 95.0 or (
         face_brightness is not None
         and (face_brightness - brightness) >= 25.0
@@ -349,7 +349,7 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
     if contrast < 25.0 and not (det_res is not None and face_contrast >= 25.0 and brightness < 60.0):
         reasons.append(f"画面对比度不足（对比度 {contrast:.1f} < 25），画面灰蒙蒙或严重失焦模糊")
 
-    # 基于原图整体光线与背景人脸对比度自动归类晨跑/夜跑
+    # 按原图整体及人脸亮度标记白天或夜间光线。
     metrics.suggested_scene = infer_scene_from_brightness(
         brightness, face_brightness if det_res is not None else None
     )
