@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Form
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from jobs.daily_quota import account_daily_limit, account_key
 from web import models
 from web.database import get_db
 from web.dependencies import check_admin
@@ -17,6 +18,7 @@ async def add_user(
     yun_username: str = Form(...),
     yun_password: str = Form(...),
     school_id: str = Form(""),
+    daily_run_limit: int = Form(0, ge=0, le=9007199254740991),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
@@ -53,6 +55,7 @@ async def add_user(
         school_id=school_id,
         school_host=school_host,
         school_name=school_name,
+        daily_run_limit=daily_run_limit,
         device_id=device_id,
         device_name="Xiaomi",
         uuid=uuid_str,
@@ -70,6 +73,7 @@ async def edit_user(
     yun_username: str = Form(...),
     yun_password: str = Form(""),
     school_id: str = Form(""),
+    daily_run_limit: int | None = Form(None, ge=0, le=9007199254740991),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
@@ -100,11 +104,22 @@ async def edit_user(
             from fastapi.responses import JSONResponse
             return JSONResponse({"success": False, "message": "【强制校验失败】账号或密码错误，或服务器网络异常。"})
             
+        previous_account = account_key(user)
         user.username = username
         user.yun_username = yun_username
         user.school_id = school_id
         user.school_host = school_host
         user.school_name = school_name
+        if daily_run_limit is not None:
+            user.daily_run_limit = daily_run_limit
+        if account_key(user) != previous_account:
+            user.term_qualified_minutes = None
+            user.term_runs_updated_at = None
+            user.current_term_name = ""
+            user.current_qualified_runs = 0
+            user.current_morning_runs = 0
+            user.current_night_runs = 0
+            user.current_total_runs = 0
         if yun_password:
             user.yun_password = yun_password
             
@@ -188,4 +203,6 @@ async def get_user_json(user_id: int, db: Session = Depends(get_db), _: bool = D
         "qq_number": user.qq_number or "",
         "qq_notify_type": user.qq_notify_type or "private",
         "school_id": getattr(user, "school_id", ""),
+        "daily_run_limit": user.daily_run_limit or 0,
+        "effective_daily_run_limit": account_daily_limit(db, account_key(user)),
     })

@@ -26,3 +26,97 @@ input.masked-input {
         color: var(--text-muted);
     }
 }
+
+/* Keep these rules in the versioned stylesheet used by the schedule form. */
+.schedule-periods,
+.schedule-period-window {
+    border: 0;
+    min-width: 0;
+}
+
+.schedule-period-row {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+}
+
+.schedule-period-main,
+.schedule-period-times,
+.schedule-period-actions {
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+}
+
+.schedule-period-row .form-label {
+    margin: 0;
+    min-width: 0;
+}
+
+.schedule-period-row .form-control {
+    min-width: 0;
+    padding: 8px;
+    color-scheme: dark;
+}
+
+.schedule-period-name {
+    flex: 1;
+}
+
+.schedule-period-target {
+    flex: 0 0 6rem;
+}
+
+.schedule-period-number {
+    position: relative;
+    display: block;
+}
+
+.schedule-period-number .form-control {
+    padding-inline-end: 1.9rem;
+}
+
+.schedule-period-number > span {
+    position: absolute;
+    inset-inline-end: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+}
+
+.schedule-period-number,
+.schedule-period-name input,
+.schedule-period-trigger input,
+.schedule-period-range {
+    margin-top: 4px;
+}
+
+.schedule-period-times,
+.schedule-period-actions {
+    flex-wrap: wrap;
+}
+
+.schedule-period-window {
+    flex: 2 1 13rem;
+}
+
+.schedule-period-trigger {
+    flex: 1 1 7rem;
+}
+
+.schedule-period-range {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.schedule-period-actions {
+    align-items: center;
+    color: var(--text-muted);
+}

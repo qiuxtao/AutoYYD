@@ -10,11 +10,11 @@ import time
 import uuid
 from datetime import datetime
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
-from core.face_service import inspect_face_image
+from core.face_service import infer_scene_from_brightness, infer_stored_scene, inspect_face_image
 from web import models
 from web.database import get_db
 from web.dependencies import check_admin
@@ -22,6 +22,28 @@ from web.dependencies import check_admin
 router = APIRouter(prefix="/api/users", tags=["Faces"])
 
 FACES_BASE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "faces")
+VALID_FACE_SCENES = ("morning", "night")
+
+
+def _face_scene(face) -> str:
+    scene = (face.scene_type or "").strip().lower()
+    if scene in VALID_FACE_SCENES:
+        return scene
+    return infer_stored_scene(face.brightness, face.check_detail)
+
+
+def _compute_face_scene_counts(faces) -> dict:
+    """汇总指定用户可用的白天与夜间照片。"""
+    counts = dict.fromkeys(VALID_FACE_SCENES, 0)
+    for f in faces:
+        if f.is_qualified and os.path.isfile(get_face_abs_path(f.file_path)):
+            counts[_face_scene(f)] += 1
+    return {
+        "morning_count": counts["morning"],
+        "night_count": counts["night"],
+        "morning_only_count": counts["morning"],
+        "night_only_count": counts["night"],
+    }
 
 
 def get_face_abs_path(file_path: str) -> str:
@@ -65,6 +87,9 @@ def get_user_faces(
             "brightness": f.brightness,
             "contrast": f.contrast,
             "is_qualified": f.is_qualified,
+            "scene_type": _face_scene(f),
+            "use_count": getattr(f, "use_count", 0) or 0,
+            "last_used_at": f.last_used_at.strftime("%Y-%m-%d %H:%M:%S") if getattr(f, "last_used_at", None) else "",
             "file_hash": getattr(f, "file_hash", "") or "",
             "check_detail": detail_obj,
             "created_at": f.created_at.strftime("%Y-%m-%d %H:%M:%S") if f.created_at else "",
@@ -72,13 +97,15 @@ def get_user_faces(
             "file_exists": file_exists
         })
 
+    scene_counts = _compute_face_scene_counts(faces)
     return {
         "success": True,
         "user_id": user.id,
         "username": user.username,
         "faces": face_list,
         "count": len(face_list),
-        "max_limit": None
+        "max_limit": None,
+        **scene_counts
     }
 
 
@@ -86,10 +113,15 @@ def get_user_faces(
 async def upload_user_faces(
     user_id: int,
     files: List[UploadFile] = File(...),
+    scene_type: str = Form("auto"),
     db: Session = Depends(get_db),
     _: bool = Depends(check_admin)
 ):
     """批量或单张上传人脸照片，逐一执行实时质检门禁（形变/亮度/对比度/K门取景/阶梯压缩），合格后持久化落盘。"""
+    requested_scene = (scene_type or "auto").strip().lower()
+    if requested_scene not in VALID_FACE_SCENES:
+        requested_scene = "auto"
+
     user = db.query(models.User).filter(models.User.id == user_id).first()
     if not user:
         return JSONResponse({"success": False, "message": "用户不存在"}, status_code=404)
@@ -193,6 +225,11 @@ async def upload_user_faces(
         check_detail_dict["original_error"] = inspection.original_error
         check_detail_dict["preprocess_note"] = inspection.preprocess_note
 
+        suggested = (getattr(m, "suggested_scene", "") or "").strip().lower()
+        if suggested not in VALID_FACE_SCENES:
+            suggested = infer_scene_from_brightness(m.brightness, getattr(m, "face_brightness", None))
+        final_scene = suggested if requested_scene == "auto" else requested_scene
+
         face_record = models.UserFace(
             user_id=user_id,
             file_path=rel_save_path,
@@ -205,6 +242,8 @@ async def upload_user_faces(
             brightness=round(m.brightness, 1),
             contrast=round(m.contrast, 1),
             is_qualified=True,
+            scene_type=final_scene,
+            use_count=0,
             check_detail=json.dumps(check_detail_dict, ensure_ascii=False),
             created_at=datetime.now()
         )
@@ -222,7 +261,10 @@ async def upload_user_faces(
             "width": face_record.width,
             "height": face_record.height,
             "brightness": face_record.brightness,
+            "face_brightness": round(getattr(m, "face_brightness", m.brightness), 1),
             "contrast": face_record.contrast,
+            "scene_type": face_record.scene_type,
+            "suggested_scene": suggested,
             "preprocessed": inspection.preprocessed,
             "original_error": inspection.original_error,
             "preprocess_note": inspection.preprocess_note,
@@ -276,6 +318,65 @@ def delete_user_face(
     db.commit()
 
     return {"success": True, "message": "人脸照片已成功删除"}
+
+
+@router.patch("/{user_id}/faces/{face_id}/scene")
+@router.post("/{user_id}/faces/{face_id}/scene")
+async def update_user_face_scene(
+    user_id: int,
+    face_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: bool = Depends(check_admin)
+):
+    """将指定人脸照片设为白天或夜间。"""
+    face = db.query(models.UserFace).filter(
+        models.UserFace.id == face_id,
+        models.UserFace.user_id == user_id
+    ).first()
+    if not face:
+        return JSONResponse({"success": False, "message": "人脸记录不存在"}, status_code=404)
+
+    new_scene = ""
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            new_scene = str(body.get("scene_type", "")).strip().lower()
+        except Exception:
+            new_scene = ""
+    else:
+        form = await request.form()
+        new_scene = str(form.get("scene_type", "")).strip().lower()
+
+    if new_scene not in VALID_FACE_SCENES:
+        return JSONResponse(
+            {"success": False, "message": "照片标签须为白天或夜间"},
+            status_code=400
+        )
+
+    face.scene_type = new_scene
+    try:
+        detail = json.loads(face.check_detail) if face.check_detail else {}
+        if not isinstance(detail, dict):
+            detail = {}
+    except Exception:
+        detail = {}
+    detail["scene_manual"] = True
+    face.check_detail = json.dumps(detail, ensure_ascii=False)
+    db.commit()
+    db.refresh(face)
+
+    all_faces = db.query(models.UserFace).filter(models.UserFace.user_id == user_id).all()
+    counts = _compute_face_scene_counts(all_faces)
+
+    return {
+        "success": True,
+        "message": "照片标签已更新",
+        "face_id": face.id,
+        "scene_type": face.scene_type,
+        **counts
+    }
 
 
 @router.get("/{user_id}/faces/{face_id}/preview")

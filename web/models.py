@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Float, Text
+from sqlalchemy import CheckConstraint, Column, Date, Integer, String, Boolean, ForeignKey, DateTime, Float, JSON, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declarative_base
 from datetime import datetime
@@ -7,6 +7,7 @@ Base = declarative_base()
 
 class User(Base):
     __tablename__ = 'users'
+    __table_args__ = (CheckConstraint("daily_run_limit >= 0"),)
     
     id = Column(Integer, primary_key=True, index=True)
     # 登录 Web 面板用的账号密码
@@ -16,6 +17,7 @@ class User(Base):
     # 云运动登录信息
     yun_username = Column(String)
     yun_password = Column(String)
+    daily_run_limit = Column(Integer, nullable=False, default=0, server_default="0")
     
     # 缓存下来的云运动 Token
     yun_token = Column(String, default="")
@@ -42,7 +44,10 @@ class User(Base):
 
     # 学期跑次统计缓存
     current_qualified_runs = Column(Integer, default=0) # 当前学期有效合格跑次
+    current_morning_runs = Column(Integer, default=0)   # 当前学期晨跑合格跑次
+    current_night_runs = Column(Integer, default=0)     # 当前学期夜跑合格跑次
     current_total_runs = Column(Integer, default=0)     # 当前学期总跑次
+    term_qualified_minutes = Column(JSON(none_as_null=True), nullable=True)  # 合格记录按 HH:MM 缓存，NULL 表示未同步
     current_term_name = Column(String, default="")      # 当前学期名称
     term_runs_updated_at = Column(DateTime, nullable=True) # 上次同步时间
     term_sync_status = Column(String, default="success")   # 同步状态: success / failed
@@ -70,6 +75,9 @@ class UserFace(Base):
     contrast = Column(Float, default=0.0)        # 质检对比度分
     is_qualified = Column(Boolean, default=True) # 是否达标
     check_detail = Column(Text, default="")      # 质检指标 JSON
+    scene_type = Column(String(20), default="morning") # 适用时段: 'morning' (晨跑), 'night' (夜跑)
+    use_count = Column(Integer, default=0)          # 累计核验使用次数
+    last_used_at = Column(DateTime, nullable=True)  # 最近一次核验使用时间
     created_at = Column(DateTime, default=datetime.now)
 
     user = relationship("User", back_populates="faces")
@@ -114,6 +122,10 @@ class Schedule(Base):
     
     # 限制的目标运行次数 (0 表示无限制)
     target_run_count = Column(Integer, default=0)
+
+    # 跑步时段: 'morning' (晨跑), 'night' (夜跑), 'any' (不限), 'auto' (按时间自动推导)
+    run_period = Column(String(20), default="auto")
+    custom_periods = Column(JSON(none_as_null=True), nullable=True)  # 独立时段、触发时间和目标次数
     
     # 最新一次执行状态记录
     last_run_status = Column(String, default="未运行")
@@ -121,6 +133,29 @@ class Schedule(Base):
     
     user = relationship("User", back_populates="schedules")
     run_logs = relationship("RunLog", back_populates="schedule")
+
+
+class DailyAutoRun(Base):
+    __tablename__ = "daily_auto_runs"
+    __table_args__ = (CheckConstraint("state IN ('running', 'pending', 'qualified')"),)
+
+    school_id = Column(String, primary_key=True)
+    yun_username = Column(String, primary_key=True)
+    business_date = Column(Date, primary_key=True, index=True)
+    state = Column(String, nullable=False)
+    owner_token = Column(String)
+    record_id = Column(String)
+    # 计划或本地账号删除后，当日额度仍属于同一个云运动账号。
+    schedule_id = Column(Integer)
+
+
+class DailyQualifiedRun(Base):
+    __tablename__ = "daily_qualified_runs"
+
+    school_id = Column(String, primary_key=True)
+    yun_username = Column(String, primary_key=True)
+    business_date = Column(Date, primary_key=True, index=True)
+    record_id = Column(String, primary_key=True)
 
 
 class RunLog(Base):

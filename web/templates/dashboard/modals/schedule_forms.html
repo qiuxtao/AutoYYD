@@ -1,7 +1,49 @@
+    {% macro custom_schedule_periods(mode) %}
+        <fieldset class="form-group schedule-periods">
+            <legend class="form-label">运行时段</legend>
+            <div id="{{ mode }}_sched_custom_rows"></div>
+            <div class="schedule-period-actions">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="addCustomSchedulePeriod('{{ mode }}')">添加时段</button>
+                <small>目标次数填 0 表示不限</small>
+            </div>
+        </fieldset>
+        <p id="{{ mode }}_sched_custom_error" class="form-label" role="alert" style="color:var(--danger);" hidden></p>
+    {% endmacro %}
+
+    <template id="customSchedulePeriodRow">
+        <div class="schedule-period-row" data-custom-period>
+            <div class="schedule-period-main">
+                <label class="form-label schedule-period-name">时段名称
+                    <input type="text" class="form-control" data-period-field="name" required>
+                </label>
+                <label class="form-label schedule-period-target">目标次数
+                    <span class="schedule-period-number">
+                        <input type="number" class="form-control" data-period-field="target" min="0" step="1" required>
+                        <span aria-hidden="true">次</span>
+                    </span>
+                </label>
+                <button type="button" class="btn btn-danger btn-sm" data-remove-period aria-label="移除此时段">移除</button>
+            </div>
+            <div class="schedule-period-times">
+                <fieldset class="schedule-period-window">
+                    <legend class="form-label">有效窗口</legend>
+                    <div class="schedule-period-range">
+                        <input type="time" class="form-control" data-period-field="start" aria-label="开始时间" required>
+                        <span aria-hidden="true">至</span>
+                        <input type="time" class="form-control" data-period-field="end" aria-label="结束时间" required>
+                    </div>
+                </fieldset>
+                <label class="form-label schedule-period-trigger">触发时间
+                    <input type="time" class="form-control" data-period-field="trigger_time" required>
+                </label>
+            </div>
+        </div>
+    </template>
+
     <div class="modal-overlay" id="editScheduleModal">
-        <div class="modal-box">
+        <div class="modal-box" style="max-height:90vh; overflow-y:auto;">
             <h2 class="panel-title" style="margin-bottom: 24px;">编辑任务组</h2>
-            <form action="/schedules/edit" method="POST" autocomplete="off">
+            <form action="/schedules/edit" method="POST" autocomplete="off" onsubmit="submitScheduleForm(event, 'edit')">
                 <input type="hidden" name="group_id" id="edit_group_id">
                 
                 <div class="form-group">
@@ -34,10 +76,7 @@
                     </div>
                 </div>
                 
-                <div class="form-group">
-                    <label class="form-label">Cron 定时 (每日执行, 24小时制 HH:MM)</label>
-                    <input type="time" class="form-control" name="target_time" id="edit_sched_time" required>
-                </div>
+                {{ custom_schedule_periods('edit') }}
                 <div class="form-group">
                     <label class="form-label">选择路线组</label>
                     <div id="edit_sched_route_modern"></div>
@@ -48,10 +87,6 @@
                     <input type="number" class="form-control" name="random_delay_minutes" id="edit_sched_delay" min="0"
                         max="1440" value="0" placeholder="为 0 则准点执行">
                 </div>
-                <div class="form-group">
-                    <label class="form-label">目标运行次数 (达到此次数后自动停用任务, 0 表示不限制)</label>
-                    <input type="number" class="form-control" name="target_run_count" id="edit_sched_target_count" min="0" value="0">
-                </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('editScheduleModal')">取消</button>
                     <button type="submit" class="btn btn-primary">保存修改</button>
@@ -61,9 +96,9 @@
     </div>
 
     <div class="modal-overlay" id="scheduleModal">
-        <div class="modal-box">
+        <div class="modal-box" style="max-height:90vh; overflow-y:auto;">
             <h2 class="panel-title" style="margin-bottom: 24px;">创建自动化任务</h2>
-            <form action="/schedules/add" method="POST" autocomplete="off">
+            <form action="/schedules/add" method="POST" autocomplete="off" onsubmit="submitScheduleForm(event, 'add')">
                 <div class="form-group">
                     <label class="form-label">授权目标实例（可多选）</label>
                     <div
@@ -96,10 +131,7 @@
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <label class="form-label">Cron 定时 (每日执行, 24小时制 HH:MM)</label>
-                    <input type="time" class="form-control" name="target_time" required>
-                </div>
+                {{ custom_schedule_periods('add') }}
                 <div class="form-group">
                     <label class="form-label">选择路线组</label>
                     <div id="add_sched_route_modern"></div>
@@ -109,10 +141,6 @@
                     <label class="form-label">防风控随机延迟 (最大延迟分钟数)</label>
                     <input type="number" class="form-control" name="random_delay_minutes" min="0" max="1440" value="0"
                         placeholder="为 0 则准点执行">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">目标运行次数 (达到此次数后自动停用任务, 0 表示不限制)</label>
-                    <input type="number" class="form-control" name="target_run_count" min="0" value="0">
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('scheduleModal')">取消</button>

@@ -21,6 +21,10 @@
                     <input type="text" class="form-control masked-input" id="add_yun_credential" data-submit-name="yun_password"
                         spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore required>
                 </div>
+                <div class="form-group">
+                    <label class="form-label" for="add_daily_run_limit">每日合格次数上限（0 为不限）</label>
+                    <input type="number" class="form-control" id="add_daily_run_limit" name="daily_run_limit" value="0" min="0" max="9007199254740991" step="1" required>
+                </div>
 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-ghost" onclick="closeModal('addUserModal')">取消</button>
@@ -53,6 +57,11 @@
                     <label class="form-label" for="edit_yun_credential">云运动密码 (留空表示不修改)</label>
                     <input type="text" class="form-control masked-input" id="edit_yun_credential" data-submit-name="yun_password"
                         spellcheck="false" autocapitalize="off" autocorrect="off" data-bwignore placeholder="********">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="edit_daily_run_limit">每日合格次数上限（0 为不限）</label>
+                    <input type="number" class="form-control" id="edit_daily_run_limit" name="daily_run_limit" min="0" max="9007199254740991" step="1" required>
+                    <small id="edit_daily_run_limit_shared" hidden></small>
                 </div>
 
                 <div class="modal-footer">

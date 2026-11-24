@@ -18,12 +18,12 @@
     <div class="modal-overlay" id="faceManagerModal">
         <div class="modal-box" id="faceManagerModalBox" style="max-width: 720px; width: 95%; max-height: 90vh; display:flex; flex-direction:column; padding: 20px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 14px; flex-shrink:0;">
-                <div style="display:flex; align-items:center; gap:10px;">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
                     <h2 class="panel-title" style="margin:0; font-size:18px;">
                         人脸管理
                         <span id="faceModalUser" style="color:var(--text-muted); font-size:14px; font-weight:normal; margin-left:6px;"></span>
                     </h2>
-                    <span class="badge badge-neutral" id="faceCountBadge" style="font-size:12px; padding:2px 8px;">0 张</span>
+                    <span class="badge badge-neutral" id="faceSceneCounts" style="display:none; font-size:12px; padding:2px 8px;" aria-live="polite"></span>
                 </div>
                 <button type="button" class="btn-icon" onclick="closeModal('faceManagerModal')" style="background:transparent; border:none; cursor:pointer; color:var(--text-secondary);">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -32,7 +32,7 @@
 
             <!-- 顶部轻量说明条（无闭合边框，纯文本引文形态） -->
             <div style="border-left: 3px solid rgba(59, 130, 246, 0.65); background: rgba(59, 130, 246, 0.04); border-radius: 0 6px 6px 0; padding: 8px 12px; font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px; flex-shrink:0;">
-                💡 <strong style="color: var(--text-main);">核验说明</strong>：请上传<strong style="color: var(--text-main);">免冠、正脸、光照均匀、无遮挡</strong>的自拍照。上传时自动执行算法质检门禁（长宽比、亮度、对比度与 K 门姿态取景）并阶梯压缩至 <strong style="color: var(--text-main);">&le; 150KB</strong> 保存，打卡时随机选用。
+                请上传免冠、正脸、无遮挡的自拍照。系统默认按亮度标记为白天或夜间，并按北京时间起跑时刻选择照片。06:00 至 17:59 使用白天照片，其余时间使用夜间照片。
             </div>
 
             <input type="hidden" id="currentFaceUserId">
@@ -43,8 +43,13 @@
                     正在加载人脸数据...
                 </div>
 
-                <div id="faceCardsGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px;">
-                    <!-- 动态渲染已绑定照片卡片 -->
+                <div id="faceCardsGrid">
+                    {% for scene, label in [('morning', '白天照片'), ('night', '夜间照片')] %}
+                    <section style="margin-bottom:14px;" hidden>
+                        <h3 style="font-size:13px; margin:0 0 8px;">{{ label }}</h3>
+                        <div data-face-scene="{{ scene }}" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:14px;"></div>
+                    </section>
+                    {% endfor %}
                 </div>
             </div>
 
@@ -79,6 +84,15 @@
                             <!-- 待上传文件的独立标签列表 -->
                             <div id="selectedFilesChipsList" style="display:flex; flex-wrap:wrap; gap:6px; max-height:90px; overflow-y:auto; padding:2px 0;">
                                 <!-- JS 动态渲染各文件标签 -->
+                            </div>
+
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:2px;">
+                                <label for="faceUploadSceneSelect" style="font-size:11px; color:var(--text-muted); white-space:nowrap;">照片光线</label>
+                                <select id="faceUploadSceneSelect" name="scene_type" class="form-control" style="flex:1; min-width:190px; height:30px; padding:2px 8px; font-size:12px;">
+                                    <option value="auto">🔄 自动识别</option>
+                                    <option value="morning">☀️ 白天</option>
+                                    <option value="night">🌙 夜间</option>
+                                </select>
                             </div>
 
                             <div style="display:flex; justify-content:flex-end; margin-top:4px;">

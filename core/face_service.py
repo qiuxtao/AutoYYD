@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 from dataclasses import dataclass, field
@@ -43,13 +44,47 @@ def get_face_detector():
     return _DETECTOR
 
 
+def infer_scene_from_brightness(brightness: float, face_brightness: Optional[float] = None) -> str:
+    """根据全局平均亮度与局部人脸亮度差推算照片所属时段（'morning' 或 'night'）。"""
+    if brightness < 95.0 or (
+        face_brightness is not None
+        and (face_brightness - brightness) >= 25.0
+        and brightness < 105.0
+    ):
+        return "night"
+    return "morning"
+
+
+def infer_stored_scene(brightness, check_detail) -> str:
+    """用已保存的光线指标给存量照片分类。"""
+    if isinstance(check_detail, str):
+        try:
+            check_detail = json.loads(check_detail)
+        except ValueError:
+            check_detail = None
+    metrics = check_detail if isinstance(check_detail, dict) else {}
+    if isinstance(metrics.get("metrics"), dict):
+        metrics = {**metrics, **metrics["metrics"]}
+    try:
+        overall = float(brightness)
+    except (TypeError, ValueError, OverflowError):
+        overall = 0.0
+    try:
+        face_brightness = float(metrics.get("face_brightness"))
+    except (TypeError, ValueError, OverflowError):
+        face_brightness = None
+    return infer_scene_from_brightness(overall if math.isfinite(overall) else 0.0, face_brightness)
+
+
 @dataclass
 class QualityMetrics:
     width: int = 0
     height: int = 0
     aspect_ratio: float = 1.0
     brightness: float = 0.0
+    face_brightness: float = 0.0
     contrast: float = 0.0
+    suggested_scene: str = "morning"
     faces_detected: int = 0
     box: Optional[Tuple[float, float, float, float]] = None
     points: Optional[List[Tuple[float, float]]] = None
@@ -83,7 +118,9 @@ class InspectionResult:
                 "height": m.height,
                 "aspect_ratio": round(m.aspect_ratio, 2),
                 "brightness": round(m.brightness, 1),
+                "face_brightness": round(m.face_brightness, 1),
                 "contrast": round(m.contrast, 1),
+                "suggested_scene": m.suggested_scene,
                 "faces_detected": m.faces_detected,
                 "yaw": round(m.yaw, 3) if not math.isnan(m.yaw) else None,
                 "pitch": round(m.pitch, 3) if not math.isnan(m.pitch) else None,
@@ -272,23 +309,51 @@ def inspect_face_image(raw_bytes: bytes, auto_rotate: bool = True) -> Inspection
     elif ratio > 2.2:
         reasons.append(f"画面高度严重大于宽度（比例 {ratio:.2f}），可能存在纵向拉伸变形，请上传正常比例自拍")
 
-    # 3. 亮度与对比度计算
+    # 3. 亮度与对比度计算，并优先定位人脸框以支持夜间局部人脸亮度判定
     gray = np.array(img.convert("L"), dtype=np.float32)
     brightness = float(np.mean(gray))
     contrast = float(np.std(gray))
     metrics.brightness = brightness
     metrics.contrast = contrast
 
-    if brightness < 45.0:
+    # 4. 人脸定位与官方取景质量门 K()
+    det_res = detect_face_yunet(img)
+    face_brightness = brightness
+    face_contrast = contrast
+    if det_res is not None:
+        bx1, by1, bx2, by2 = det_res[0]
+        ix1 = max(0, min(w - 1, int(math.floor(bx1))))
+        iy1 = max(0, min(h - 1, int(math.floor(by1))))
+        ix2 = max(ix1 + 1, min(w, int(math.ceil(bx2))))
+        iy2 = max(iy1 + 1, min(h, int(math.ceil(by2))))
+        face_roi = gray[iy1:iy2, ix1:ix2]
+        if face_roi.size > 0:
+            face_brightness = float(np.mean(face_roi))
+            face_contrast = float(np.std(face_roi))
+
+    metrics.face_brightness = face_brightness
+
+    # 夜间自拍兼容门禁：背景暗但人脸框内部清晰明亮时放行
+    is_night_portrait = (
+        det_res is not None
+        and brightness >= 20.0
+        and face_brightness >= 45.0
+        and max(contrast, face_contrast) >= 22.0
+    )
+
+    if brightness < 45.0 and not is_night_portrait:
         reasons.append(f"光线过暗（平均亮度 {brightness:.1f} < 45），请在明亮光线下重新拍摄")
     elif brightness > 225.0:
         reasons.append(f"光线过曝（平均亮度 {brightness:.1f} > 225），画面过白缺失细节，请避免强光直射")
 
-    if contrast < 25.0:
+    if contrast < 25.0 and not (det_res is not None and face_contrast >= 25.0 and brightness < 60.0):
         reasons.append(f"画面对比度不足（对比度 {contrast:.1f} < 25），画面灰蒙蒙或严重失焦模糊")
 
-    # 4. 人脸定位与官方取景质量门 K()
-    det_res = detect_face_yunet(img)
+    # 基于原图整体光线与背景人脸对比度自动归类晨跑/夜跑
+    metrics.suggested_scene = infer_scene_from_brightness(
+        brightness, face_brightness if det_res is not None else None
+    )
+
     if det_res is None:
         metrics.faces_detected = 0
         reasons.append("未检测到清晰正面人脸，请正对镜头并摘除大面积遮挡物（口罩/墨镜等）")

@@ -6,6 +6,7 @@ import json
 import random
 import time
 import asyncio
+from apscheduler.jobstores.base import ConflictingIdError
 from loguru import logger
 from sqlalchemy.orm import Session
 import configparser
@@ -14,7 +15,20 @@ from web.database import SessionLocal
 from web import models
 from web.models import Schedule, User, RunLog, SystemConfig, UserFace, get_or_create_system_config
 from core.auth import AuthManager
-from core.yun import YunCore
+from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
+from core.yun import BEIJING_TIMEZONE, YunCore
+from jobs.automatic_schedules import (
+    AutomaticStart,
+    account_schedules,
+    reconcile_automatic_day,
+    schedule_needs_history,
+    schedule_slot_at,
+    select_automatic_schedule,
+)
+from jobs.daily_quota import (
+    account_daily_limit, account_key, business_now, claim_day, confirmed_count, daily_limits_by_account, get_day,
+    mark_pending, release_day, store_record_id,
+)
 from notifications.qq_bot import notify_run_success as qq_notify_success, notify_run_failed as qq_notify_failed
 from notifications.tg_bot import notify_run_success as tg_notify_success, notify_run_failed as tg_notify_failed
 
@@ -34,6 +48,55 @@ scheduler = AsyncIOScheduler(timezone=pytz.timezone('Asia/Shanghai'))
 
 # 全局正在执行的任务运行态: schedule_id -> dict
 ACTIVE_RUNNING_TASKS = {}
+_AUTOMATIC_SCHEDULE_STATUSES = {}
+
+
+def automatic_waiting_status(schedule_id: int, business_date: datetime.date) -> str | None:
+    day, state, expires = _AUTOMATIC_SCHEDULE_STATUSES.get(schedule_id, (None, None, None))
+    return state if day == business_date and (expires is None or business_now() < expires) else None
+
+
+def _set_automatic_status(schedule_id, day, state, expires=None):
+    if state:
+        _AUTOMATIC_SCHEDULE_STATUSES[schedule_id] = (day, state, expires)
+    elif _AUTOMATIC_SCHEDULE_STATUSES.get(schedule_id, (None,))[0] == day:
+        _AUTOMATIC_SCHEDULE_STATUSES.pop(schedule_id, None)
+
+
+def _active_automatic_owners():
+    return {state["automatic_owner"] for state in ACTIVE_RUNNING_TASKS.values() if state.get("automatic_owner")}
+
+
+async def _check_automatic_day(core, automatic, limit):
+    day = automatic.slot.date()
+    if limit:
+        with SessionLocal() as db:
+            if confirmed_count(db, automatic.account, day) >= limit:
+                return "qualified", None
+            claimed = get_day(db, automatic.account, day)
+            if claimed and claimed.owner_token in _active_automatic_owners():
+                return "running", None
+
+    success, records = await core.get_automatic_run_history(day)
+    if not success or not isinstance(records, list):
+        return "pending", None
+    state = "clear"
+    if limit:
+        with SessionLocal() as db:
+            state = reconcile_automatic_day(db, automatic.account, day, records, _active_automatic_owners(), limit=limit)
+    return state, records
+
+
+async def _login_run_user(user, config, app_edition, utc):
+    auth = AuthManager(
+        user.device_id, user.device_name, user.sys_edition, app_edition,
+        config.yun_md5key, config.yun_platform, config.yun_cipherkey, config.yun_cipherkey_encrypted,
+    )
+    login = await auth.login(
+        user.yun_username, user.yun_password, user.school_id, user.school_host,
+        config.yun_school_login_url, user.uuid, utc,
+    )
+    return login['token']
 
 def stop_job_by_schedule_id(schedule_id: int) -> bool:
     """终止指定 schedule_id 正在运行的打卡任务"""
@@ -47,6 +110,97 @@ def stop_job_by_schedule_id(schedule_id: int) -> bool:
     return False
 
 
+def clamp_delay_for_period(
+    now_dt: datetime.datetime,
+    run_period: str,
+    delay_minutes: int,
+    est_run_minutes: int = 16,
+    *,
+    custom_period: TaskPeriod | None = None,
+) -> int:
+    """将随机延迟上限裁剪到学校规定跑步时间窗的安全起跑范围内，防止超时无效。
+
+    - 晨跑窗 06:30—07:50：最晚安全起跑 = 07:50 - est_run_minutes
+    - 夜跑窗 19:00—20:30：最晚安全起跑 = 20:30 - est_run_minutes
+    """
+    requested_max = max(0, int(delay_minutes or 0) * 60)
+    if requested_max <= 0:
+        return 0
+
+    period = (run_period or "any").strip().lower()
+    if custom_period and custom_period.covers_full_day:
+        return requested_max
+    if custom_period:
+        window_end = custom_period.closing_at(now_dt)
+    elif period == "morning":
+        window_end = now_dt.replace(hour=7, minute=50, second=0, microsecond=0)
+    elif period == "night":
+        window_end = now_dt.replace(hour=20, minute=30, second=0, microsecond=0)
+    else:
+        return requested_max
+
+    latest_safe_start = window_end - datetime.timedelta(minutes=max(0, int(est_run_minutes)))
+    if now_dt >= latest_safe_start:
+        return 0
+    max_safe_seconds = int((latest_safe_start - now_dt).total_seconds())
+    return min(requested_max, max(0, max_safe_seconds))
+
+
+def start_photo_scene(record_start_time, requested_at: datetime.datetime) -> str:
+    """按云端起跑时间选择照片场景，缺少钟点时使用发起请求的时间。"""
+    started_at = requested_at
+    if isinstance(record_start_time, str) and len(record_start_time.strip()) > 10:
+        try:
+            started_at = datetime.datetime.fromisoformat(record_start_time.strip())
+        except ValueError:
+            pass
+    if started_at.tzinfo is not None:
+        started_at = started_at.astimezone(BEIJING_TIMEZONE)
+    return "morning" if 6 <= started_at.hour < 18 else "night"
+
+
+def select_face_for_scene(face_candidates: list, scene: str):
+    pool = [candidate for candidate in face_candidates if candidate.get("scene_type") == scene]
+
+    if not pool:
+        return None
+
+    pool.sort(
+        key=lambda c: (
+            c.get("last_used_at") is not None,
+            c.get("last_used_at") or datetime.datetime.min,
+            int(c.get("use_count") or 0),
+        )
+    )
+    top_k = pool[:min(3, len(pool))]
+    return random.choice(top_k)
+
+
+def mark_face_used(face_id: int) -> None:
+    """记录人脸照片被核验使用一次，更新 LRU 轮换统计。"""
+    if not face_id:
+        return
+    db = SessionLocal()
+    try:
+        face_obj = db.query(UserFace).filter(UserFace.id == face_id).first()
+        if face_obj:
+            face_obj.use_count = int(getattr(face_obj, "use_count", 0) or 0) + 1
+            face_obj.last_used_at = datetime.datetime.now()
+            db.commit()
+    except Exception as e:
+        logger.warning(f"更新人脸 #{face_id} 使用次数失败: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
+
+def _period_display_label(period: str) -> str:
+    return {
+        "morning": "☀️ 晨跑 (06:30-07:50)",
+        "night": "🌙 夜跑 (19:00-20:30)",
+    }.get(period, "🔄 不限时段")
+
+
 def add_log(
     user_id: int, 
     status: str, 
@@ -56,7 +210,11 @@ def add_log(
     step_logs: list = None,
     mileage: float = None,
     duration: float = None,
-    route_name: str = None
+    route_name: str = None,
+    effective_period: str = None,
+    morning_qualified_runs: int = None,
+    night_qualified_runs: int = None,
+    term_qualified_minutes: dict[str, int] | None = None,
 ):
     db = SessionLocal()
     try:
@@ -87,11 +245,33 @@ def add_log(
             if sched:
                 sched.last_run_status = status
                 sched.last_run_time = datetime.datetime.now()
-                if status == "Success" and current_qualified_runs is not None:
-                    if getattr(sched, 'target_run_count', 0) > 0 and current_qualified_runs >= sched.target_run_count:
+                target_count = getattr(sched, 'target_run_count', 0) or 0
+                if status == "Success" and sched.custom_periods:
+                    periods = parse_task_periods(sched.custom_periods)
+                    if term_qualified_minutes is not None and periods and all(
+                        period.target > 0 and count >= period.target
+                        for period, count in zip(periods, period_counts(periods, term_qualified_minutes))
+                    ):
                         sched.is_active = False
                         sched.last_run_status = "已达标"
-                        logger.info(f"计划 #{sched_id} 已达成目标次数 ({sched.target_run_count}次)，已自动停用。")
+                elif status == "Success" and target_count > 0:
+                    sched_period = effective_period or YunCore.resolve_schedule_period(
+                        sched.target_time, getattr(sched, 'run_period', 'auto')
+                    )
+                    if sched_period == "morning" and morning_qualified_runs is not None:
+                        period_count = morning_qualified_runs
+                    elif sched_period == "night" and night_qualified_runs is not None:
+                        period_count = night_qualified_runs
+                    else:
+                        period_count = current_qualified_runs
+
+                    if period_count is not None and period_count >= target_count:
+                        sched.is_active = False
+                        sched.last_run_status = "已达标"
+                        logger.info(
+                            f"计划 #{sched_id} [{_period_display_label(sched_period)}] "
+                            f"已达成目标次数 ({period_count}/{target_count}次)，已自动停用。"
+                        )
         db.commit()
     except Exception as e:
         logger.error(f"写入打卡日志失败: {e}")
@@ -100,7 +280,11 @@ def add_log(
         db.close()
 
 
-async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
+async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None, *, automatic: AutomaticStart | None = None):
+    if schedule_id in ACTIVE_RUNNING_TASKS:
+        return
+    if automatic:
+        _set_automatic_status(schedule_id, automatic.slot.date(), None)
     steps_collected = []
     stop_event = asyncio.Event()
     task_state = {
@@ -130,22 +314,58 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
             except Exception:
                 pass
 
+    try:
+        await _run_job(user_id, schedule_id, automatic, task_state, log_step)
+    finally:
+        owner = task_state.get("automatic_owner")
+        if owner:
+            try:
+                with SessionLocal() as db:
+                    mark_pending(db, automatic.account, automatic.slot.date(), owner)
+            except Exception as exc:
+                logger.error(f"保存自动计划 #{schedule_id} 的待确认状态失败: {exc}")
+        for queue in list(task_state["subscribers"]):
+            await queue.put({"done": True})
+        if ACTIVE_RUNNING_TASKS.get(schedule_id) is task_state:
+            ACTIVE_RUNNING_TASKS.pop(schedule_id, None)
+
+
+async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
+    steps_collected = task_state["steps"]
+    stop_event = task_state["stop_event"]
     username_val = ""
     db: Session = SessionLocal()
     try:
         user = db.query(User).filter(User.id == user_id).first()
-        sched = db.query(Schedule).filter(Schedule.id == schedule_id).first()
+        sched = db.query(Schedule).filter(Schedule.id == schedule_id, Schedule.user_id == user_id).first()
         
         if not user or not sched:
             await log_step("指定的账户或计划不存在，无法执行", "ERROR")
             return
+        now = business_now()
+        custom_periods = parse_task_periods(sched.custom_periods)
+        if automatic:
+            slot = _open_automatic_slot(sched, user, automatic, now)
+            if slot is None:
+                return
+            custom_period = slot.custom_period
+        else:
+            custom_period = next((period for period in custom_periods if period.contains(now.strftime("%H:%M"))), None)
 
         username_val = user.username
         task_state["username"] = username_val
-        
+
+        sched_period = "any" if custom_periods else YunCore.resolve_schedule_period(
+            sched.target_time, getattr(sched, "run_period", "auto")
+        )
+        if custom_period:
+            period_tag = f"{custom_period.name} ({custom_period.start}–{custom_period.end})"
+        else:
+            period_tag = _period_display_label(sched_period)
+
         # 系统全局日志：仅记录简洁的启动摘要
-        logger.info(f"[{user.username}] 启动跑步任务 (计划 #{schedule_id}, 模式: {sched.route_type})")
-        await log_step(f"开始执行用户 [{user.username}] 的打卡任务 (路线类型: {sched.route_type})", "INFO")
+        logger.info(f"[{user.username}] 启动跑步任务 (计划 #{schedule_id}, 时段: {period_tag}, 模式: {sched.route_type})")
+        await log_step(f"开始执行用户 [{user.username}] 的打卡任务 ({period_tag}, 路线类型: {sched.route_type})", "INFO")
         
         config = get_or_create_system_config(db)
         if not config:
@@ -171,7 +391,6 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
         md5key = config.yun_md5key
         platform = config.yun_platform
         school_name = config.school_name if hasattr(config, "school_name") else ""
-        school_login_url = config.yun_school_login_url
         
         public_key = config.yun_public_key
         private_key = config.yun_private_key
@@ -191,13 +410,11 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
 
         await log_step(f"校验学校业务端点: {school_host} (schoolId: {school_id})", "INFO")
         # Auth check & refresh validation 
-        auth = AuthManager(user.device_id, user.device_name, user.sys_edition, app_edition, md5key, platform, cipherkey, cipherkeyencrypted)
         utc = str(int(time.time()))
         
         try:
             await log_step(f"正在进行云运动身份认证 ({user.yun_username})...", "INFO")
-            login_res = await auth.login(user.yun_username, user.yun_password, school_id, school_host, school_login_url, user.uuid, utc)
-            user.yun_token = login_res['token']
+            user.yun_token = await _login_run_user(user, config, app_edition, utc)
             db.commit()
             await log_step(f"登录成功，获取会话 Token: {user.yun_token[:8]}****", "SUCCESS")
         except Exception as e:
@@ -209,24 +426,31 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
                 _dispatch_notify_failed(target_qq, target_notify_type, user.username, error_msg)
             return
 
-        # 提取用户配置且通过质检的人脸照片 (并校验物理文件实际存在)
+        # 提取用户配置且通过质检的人脸照片 (并校验物理文件实际存在，保留适用时段与轮换计数)
         face_records = db.query(UserFace).filter(
             UserFace.user_id == user.id,
             UserFace.is_qualified == True
         ).all()
         project_root_pre = os.path.dirname(os.path.dirname(__file__))
-        valid_face_paths = []
+        valid_face_candidates = []
         for f in face_records:
             clean_rel = (f.file_path or "").replace("\\", "/").lstrip("/")
             abs_p = os.path.normpath(os.path.join(project_root_pre, "data", clean_rel))
             if os.path.isfile(abs_p):
-                valid_face_paths.append(clean_rel)
+                valid_face_candidates.append({
+                    "id": f.id,
+                    "file_path": clean_rel,
+                    "abs_path": abs_p,
+                    "scene_type": (f.scene_type or "").strip().lower(),
+                    "use_count": int(getattr(f, "use_count", 0) or 0),
+                    "last_used_at": getattr(f, "last_used_at", None),
+                })
             else:
                 logger.warning(f"[{user.username}] 人脸记录 #{f.id} 物理文件不存在: {abs_p}")
-        user_face_paths = valid_face_paths
 
         # 缓存关闭 DB 前的所有必要数据，防止 Session 关闭后懒加载报错
         user_id_val = user.id
+        run_account = account_key(user)
         sched_id_val = sched.id
         yun_username_val = user.yun_username
         device_id_val = user.device_id
@@ -234,7 +458,8 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
         uuid_val = user.uuid
         yun_token_val = user.yun_token
         route_type_val = sched.route_type
-        user_face_paths_val = list(user_face_paths)
+        user_face_candidates_val = list(valid_face_candidates)
+        sched_period_val = sched_period
 
     except Exception as e:
         error_msg = f"任务准备阶段异常: {e}"
@@ -256,7 +481,7 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
         )
         
         await log_step("正在向云运动服务端请求初始化运动参数...", "INFO")
-        success, msg = await core.init_run_info()
+        success, msg = await core.init_run_info(expected_period=sched_period_val)
         if not success:
             error_msg = f"初始化运行参数失败: {msg}"
             logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
@@ -266,30 +491,71 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
             return
         await log_step("初始化运动参数成功", "INFO")
 
-        # 人脸核验前置门禁检查与状态追踪
+        # 先检查账号有照片，具体照片池以云端起跑时间为准。
         run_face_status = getattr(core, "runFaceStatus", "N")
         face_verify_info = "免核验 (学校未开启)" if run_face_status != 'Y' else "要求核验 (等待触发)"
         if run_face_status == 'Y':
             await log_step("⚠️ 学校打卡任务已开启【强制人脸核验】(runFaceStatus=Y)", "WARN")
-            if not user_face_paths_val:
+            if not user_face_candidates_val:
                 error_msg = "该学校任务要求人脸核验，但当前账号尚未配置合格人脸照片！已提前中止起跑，请前往【账号管理 -> 人脸管理】上传免冠自拍照。"
                 logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
                 await log_step(error_msg, "ERROR")
                 add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
                 if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg, face_info="拦截 (未配置合格自拍)")
                 return
-            await log_step(f"已检测到该账号绑定了 {len(user_face_paths_val)} 张合格人脸照片，将在打卡途中自动调度核验", "INFO")
+
         else:
             await log_step("学校打卡任务未要求人脸核验 (runFaceStatus=N)", "INFO")
 
-        await log_step("正在向服务器申请创建跑步记录 (start_run)...", "INFO")
+        if automatic:
+            await log_step("正在核对账号今日自动调度额度", "INFO")
+            if not await _reserve_automatic_start(core, automatic, user_id, schedule_id, task_state):
+                await log_step("本次自动计划未获准起跑", "INFO")
+                return
+        else:
+            await log_step("正在向服务器申请创建跑步记录 (start_run)...", "INFO")
+        requested_at = business_now()
+        owner = task_state.get("automatic_owner")
+        expected_scene = start_photo_scene(None, requested_at)
+        if run_face_status == 'Y' and not any(c.get("scene_type") == expected_scene for c in user_face_candidates_val):
+            if owner:
+                with SessionLocal() as db:
+                    release_day(db, automatic.account, automatic.slot.date(), owner)
+            scene_label = "白天" if expected_scene == "morning" else "夜间"
+            error_msg = f"账号没有{scene_label}合格人脸照片，已取消起跑"
+            await log_step(error_msg, "ERROR")
+            add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
+            if target_qq:
+                _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
+            return
         success, msg = await core.start_run()
+        record_id = YunCore.run_record_id({"id": core.crsRunRecordId}) if owner else None
+        if record_id is not None:
+            try:
+                with SessionLocal() as db:
+                    store_record_id(db, automatic.account, automatic.slot.date(), owner, record_id)
+            except Exception as exc:
+                logger.error(f"保存自动计划 #{schedule_id} 的云端记录 ID 失败: {exc}")
         if not success:
             error_msg = f"创建跑步记录失败: {msg}"
             logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
             await log_step(error_msg, "ERROR")
             add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
             if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg, face_info=face_verify_info)
+            return
+        if automatic and YunCore.beijing_record_date(core.recordStartTime) != automatic.slot.date():
+            error_msg = "云端实际起跑日期与自动计划日期不符或无法确认，已暂停自动任务"
+            await log_step(error_msg, "WARN")
+            add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
+            return
+        photo_scene = start_photo_scene(core.recordStartTime, requested_at)
+        photo_scene_label = "白天" if photo_scene == "morning" else "夜间"
+        if run_face_status == 'Y' and not any(c.get("scene_type") == photo_scene for c in user_face_candidates_val):
+            error_msg = f"起跑时间对应{photo_scene_label}，账号没有此类合格人脸照片，已结束任务"
+            await log_step(error_msg, "ERROR")
+            add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
+            if target_qq:
+                _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg)
             return
         start_run_time_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         await log_step(f"开跑记录创建成功: {msg}", "SUCCESS")
@@ -345,6 +611,39 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
         total_points = len(task_map['data']['pointsList'])
         sleep_time = task_map['data']['duration'] / total_points * split_count
 
+        async def _execute_face_verify(is_fallback: bool = False):
+            selected_face = select_face_for_scene(user_face_candidates_val, photo_scene)
+            if not selected_face:
+                raise FileNotFoundError(f"账号没有{photo_scene_label}合格人脸照片")
+
+            abs_face_path = selected_face["abs_path"]
+            if not os.path.isfile(abs_face_path):
+                raise FileNotFoundError(f"人脸照片物理文件丢失: {selected_face['file_path']}")
+
+            photo_name = os.path.basename(selected_face["file_path"])
+            with open(abs_face_path, "rb") as f_img:
+                face_bytes = f_img.read()
+            import base64
+            face_b64 = base64.b64encode(face_bytes).decode("ascii")
+
+            await log_step(
+                f"正在向云运动服务器提交人脸核验 (/run/appFace/runFaceInfoComparison, 照片: {photo_name} [{photo_scene_label}])...",
+                "INFO"
+            )
+            f_ok, f_msg, _ = await core.compare_face(face_b64)
+            if f_ok:
+                mark_face_used(selected_face["id"])
+                selected_face["use_count"] = int(selected_face.get("use_count", 0) or 0) + 1
+                selected_face["last_used_at"] = datetime.datetime.now()
+                suffix = ", 补齐核验" if is_fallback else ""
+                verify_info = f"比对通过 (status=Y{suffix}, 照片: {photo_name} [{photo_scene_label}])"
+                await log_step(f"[人脸核验] {'补齐' if is_fallback else '服务端'}比对通过 (status=Y)：{f_msg}", "SUCCESS")
+                return True, verify_info, ""
+
+            verify_info = f"比对未通过 ({f_msg})"
+            err_msg = f"[人脸核验未通过] 服务端反馈: {f_msg}。{'已终止结算！' if is_fallback else '为防被判作弊，打卡已主动终止！'}"
+            return False, verify_info, err_msg
+
         await log_step(f"开始提交打卡轨迹... 共计 {total_points} 个轨迹点 (分批大小: {split_count})", "INFO")
         
         start_t = time.time()
@@ -371,29 +670,8 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
                     face_triggered = True
                     await log_step(f"[人脸核验] 距离已达 {cur_m/1000.0:.3f}km，命中人脸核验窗口，正在调取合格照片...", "INFO")
                     try:
-                        if not user_face_paths_val:
-                            raise FileNotFoundError("用户未配置通过质检的人脸照片或照片物理文件均已丢失")
-                        selected_rel_path = random.choice(user_face_paths_val)
-                        project_root = os.path.dirname(os.path.dirname(__file__))
-                        clean_rel = selected_rel_path.replace("\\", "/").lstrip("/")
-                        abs_face_path = os.path.normpath(os.path.join(project_root, "data", clean_rel))
-                        if not os.path.isfile(abs_face_path):
-                            raise FileNotFoundError(f"人脸照片物理文件丢失: {selected_rel_path}")
-                        
-                        with open(abs_face_path, "rb") as f_img:
-                            face_bytes = f_img.read()
-                        import base64
-                        face_b64 = base64.b64encode(face_bytes).decode("ascii")
-
-                        await log_step("正在向云运动服务器提交人脸核验 (/run/appFace/runFaceInfoComparison)...", "INFO")
-                        f_ok, f_msg, _ = await core.compare_face(face_b64)
-                        if f_ok:
-                            photo_name = os.path.basename(selected_rel_path)
-                            face_verify_info = f"比对通过 (status=Y, 照片: {photo_name})"
-                            await log_step(f"[人脸核验] 服务端比对通过 (status=Y)：{f_msg}，继续正常跑步", "SUCCESS")
-                        else:
-                            face_verify_info = f"比对未通过 ({f_msg})"
-                            error_msg = f"[人脸核验未通过] 服务端反馈: {f_msg}。为防被判作弊，打卡已主动终止！"
+                        v_ok, face_verify_info, error_msg = await _execute_face_verify(is_fallback=False)
+                        if not v_ok:
                             logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
                             await log_step(error_msg, "ERROR")
                             add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected, route_name=route_filename)
@@ -438,29 +716,17 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
             return
 
         # 兜底核验：若要求人脸核验但因轨迹点里程跨度未能命中窗口，在结算前必须核验一次
-        if getattr(core, "runFaceStatus", "N") == 'Y' and not face_triggered and user_face_paths_val:
+        if getattr(core, "runFaceStatus", "N") == 'Y' and not face_triggered and user_face_candidates_val:
             await log_step("[人脸核验] 轨迹点未完全覆盖预设距离窗口，在结算前执行合规人脸比对...", "INFO")
             try:
-                selected_rel_path = random.choice(user_face_paths_val)
-                project_root = os.path.dirname(os.path.dirname(__file__))
-                abs_face_path = os.path.join(project_root, "data", selected_rel_path)
-                with open(abs_face_path, "rb") as f_img:
-                    face_bytes = f_img.read()
-                import base64
-                face_b64 = base64.b64encode(face_bytes).decode("ascii")
-                f_ok, f_msg, _ = await core.compare_face(face_b64)
-                if not f_ok:
-                    face_verify_info = f"比对未通过 ({f_msg})"
-                    error_msg = f"[人脸核验未通过] 服务端反馈: {f_msg}，已终止结算！"
+                v_ok, face_verify_info, error_msg = await _execute_face_verify(is_fallback=True)
+                if not v_ok:
                     logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
                     await log_step(error_msg, "ERROR")
                     add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected, route_name=route_filename)
                     if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg, face_info=face_verify_info)
                     return
                 face_triggered = True
-                photo_name = os.path.basename(selected_rel_path)
-                face_verify_info = f"比对通过 (status=Y, 补齐核验, 照片: {photo_name})"
-                await log_step("[人脸核验] 补齐核验通过 (status=Y)，准备发送结算信号", "SUCCESS")
             except Exception as fe:
                 face_verify_info = f"核验异常 ({fe})"
                 error_msg = f"[人脸核验异常] 执行比对失败: {fe}，已终止结算"
@@ -480,42 +746,74 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
                 await log_step(f"跑步结算成功！里程: {mileage:.2f}km, 耗时: {duration:.1f}分钟", "SUCCESS")
                 
                 # 系统日志只记录最干净的一条成功摘要
-                logger.info(f"[{username_val}] 跑步任务结束: 成功 (模式: {route_type_val}, 里程: {mileage:.2f}km, 耗时: {duration:.1f}分钟)")
+                logger.info(f"[{username_val}] 跑步任务结束: 成功 (时段: {period_tag}, 模式: {route_type_val}, 里程: {mileage:.2f}km, 耗时: {duration:.1f}分钟)")
                 
-                # 获取该用户跑次统计数据
-                total_runs = 0
+                # 获取该用户跑次统计数据（细分晨跑/夜跑与累计合格进度）
                 qualified_runs = 0
+                morning_runs = None
+                night_runs = None
+                qualified_minutes = None
+                progress_text = ""
                 try:
                     t_success, terms = await core.get_terms()
                     if t_success and terms:
-                        curr_term_obj = YunCore.get_current_term_info(terms)
+                        quota_term = YunCore.find_automatic_term(terms, automatic.slot.date()) if owner else None
+                        curr_term_obj = quota_term or YunCore.get_current_term_info(terms)
                         current_term = curr_term_obj['value']
-                        h_success, h_data = await core.get_term_history(current_term)
+                        if quota_term:
+                            h_success, h_data = await core.get_automatic_run_history(automatic.slot.date(), terms=terms)
+                        else:
+                            h_success, h_data = await core.get_term_history(current_term)
                         if h_success and isinstance(h_data, list):
-                            total_runs = len(h_data)
-                            qualified_runs = sum(1 for r in h_data if str(r.get('qualified', '')) == '1' or r.get('qualified') is True or str(r.get('isQualified', '')) == '1' or r.get('isQualified') is True or str(r.get('qualifiedStatus', '')) in ['1', '合格'])
-                            await log_step(f"当前学期统计：累计跑次 {total_runs} 次，有效合格跑次 {qualified_runs} 次", "SUCCESS")
+                            if quota_term:
+                                with SessionLocal() as db:
+                                    reconcile_automatic_day(
+                                        db, automatic.account, automatic.slot.date(), h_data,
+                                        _active_automatic_owners() - {owner},
+                                        limit=account_daily_limit(db, automatic.account) or 1,
+                                    )
+                            summary = YunCore.summarize_term_runs(h_data)
+                            total_runs = summary["total_runs"]
+                            morning_runs = summary["morning_qualified"]
+                            night_runs = summary["night_qualified"]
+                            qualified_runs = summary["effective_qualified"]
+                            qualified_minutes = qualified_minute_counts(h_data)
+                            if custom_periods:
+                                progress_text = "\n".join(
+                                    f"{period.name} 合格 {count}/{period.target} 次" if period.target else
+                                    f"{period.name} 合格 {count} 次"
+                                    for period, count in zip(custom_periods, period_counts(custom_periods, qualified_minutes))
+                                )
+                            else:
+                                progress_text = (
+                                    f"☀️ 晨跑合格 {morning_runs}/{summary['morning_target']} 次\n"
+                                    f"🌙 夜跑合格 {night_runs}/{summary['night_target']} 次\n"
+                                    f"🎯 有效累计 {qualified_runs}/{summary['total_target']} 次 (总计 {total_runs} 次)"
+                                )
+                            await log_step("当前学期统计：" + " | ".join(progress_text.splitlines()), "SUCCESS")
                             # 持久化更新用户学期跑次缓存
                             try:
-                                db_u = SessionLocal()
-                                u_obj = db_u.query(User).filter(User.id == user_id_val).first()
-                                if u_obj:
-                                    u_obj.current_qualified_runs = qualified_runs
-                                    u_obj.current_total_runs = total_runs
-                                    u_obj.current_term_name = curr_term_obj.get('key', current_term)
-                                    u_obj.term_runs_updated_at = datetime.datetime.now()
-                                    db_u.commit()
-                                db_u.close()
+                                with SessionLocal() as db_u:
+                                    u_obj = db_u.get(User, user_id_val)
+                                    if u_obj and account_key(u_obj) == run_account:
+                                        u_obj.current_qualified_runs = qualified_runs
+                                        u_obj.current_morning_runs = morning_runs
+                                        u_obj.current_night_runs = night_runs
+                                        u_obj.current_total_runs = total_runs
+                                        u_obj.current_term_name = curr_term_obj.get('key', current_term)
+                                        u_obj.term_qualified_minutes = qualified_minutes
+                                        u_obj.term_runs_updated_at = datetime.datetime.now()
+                                        db_u.commit()
                             except Exception:
                                 pass
                 except Exception as e:
                     pass
 
-                full_log_msg = f"选用路线: {route_filename}\n人脸核验: {face_verify_info}\n开始时间: {start_run_time_str}\n结束时间: {end_run_time_str}\n结算数据: {res}"
-                if total_runs > 0:
-                    stats_msg = f"🗺️ 选用路线: {route_filename}\n🏁 总计次数: {total_runs}次\n🎯 合格次数: {qualified_runs}次\n📅 开始时间: {start_run_time_str}\n⏳ 结束时间: {end_run_time_str}\n📄 结算数据: {res}"
-                else:
-                    stats_msg = f"🗺️ 选用路线: {route_filename}\n📅 开始时间: {start_run_time_str}\n⏳ 结束时间: {end_run_time_str}\n📄 结算数据: {res}"
+                full_log_msg = f"任务时段: {period_tag}\n选用路线: {route_filename}\n人脸核验: {face_verify_info}\n开始时间: {start_run_time_str}\n结束时间: {end_run_time_str}\n结算数据: {res}"
+                stats_msg = "\n".join(filter(None, (
+                    f"🕒 任务时段: {period_tag}", f"🗺️ 选用路线: {route_filename}", progress_text,
+                    f"📅 开始时间: {start_run_time_str}", f"⏳ 结束时间: {end_run_time_str}", f"📄 结算数据: {res}",
+                )))
 
                 await log_step("任务圆满完成！", "SUCCESS")
                 add_log(
@@ -524,7 +822,11 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
                     step_logs=steps_collected,
                     mileage=mileage,
                     duration=duration,
-                    route_name=route_filename
+                    route_name=route_filename,
+                    effective_period=sched_period_val,
+                    morning_qualified_runs=morning_runs,
+                    night_qualified_runs=night_runs,
+                    term_qualified_minutes=qualified_minutes,
                 )
                 if target_qq:
                     _dispatch_notify_success(target_qq, target_notify_type, username_val, mileage, duration, stats_msg, face_info=face_verify_info)
@@ -550,77 +852,173 @@ async def run_job_for_user(user_id: int, schedule_id: int, log_callback=None):
             route_name=route_filename if 'route_filename' in locals() else None
         )
         if target_qq: _dispatch_notify_failed(target_qq, target_notify_type, username_val, error_msg, face_info=face_verify_info if 'face_verify_info' in locals() else None)
-    finally:
-        # 向当前所有连接的 subscriber 发送完成包
-        for q in list(task_state.get("subscribers", [])):
-            try:
-                await q.put({"done": True})
-            except Exception:
-                pass
-        ACTIVE_RUNNING_TASKS.pop(schedule_id, None)
+
+def _open_automatic_slot(schedule, user, automatic, now):
+    if now.date() != automatic.slot.date() or now < automatic.slot or account_key(user) != automatic.account:
+        return None
+    slot = schedule_slot_at(schedule, automatic.slot)
+    return slot if slot and slot.is_open(now) else None
+
+
+async def _reserve_automatic_start(core, automatic, user_id, schedule_id, task_state):
+    day = automatic.slot.date()
+    with SessionLocal() as db:
+        limit = account_daily_limit(db, automatic.account)
+        schedule = db.get(Schedule, schedule_id)
+        if schedule is None:
+            return False
+        needs_history = limit > 0 or schedule_needs_history(schedule, automatic.slot)
+
+    records = []
+    if needs_history:
+        state, records = await _check_automatic_day(core, automatic, limit)
+        if state != "clear":
+            _set_automatic_status(schedule_id, day, "pending" if state == "pending" else None)
+            return False
+
+    owner = None
+    with SessionLocal() as db:
+        now = business_now()
+        user = db.get(User, user_id)
+        schedule = db.get(Schedule, schedule_id)
+        if not user or not schedule or schedule.user_id != user_id or task_state["stop_event"].is_set():
+            return False
+        if _open_automatic_slot(schedule, user, automatic, now) is None:
+            return False
+
+        current_limit = account_daily_limit(db, automatic.account)
+        if current_limit != limit or (not needs_history and schedule_needs_history(schedule, automatic.slot)):
+            return False
+        schedules = account_schedules(db, automatic.account) if limit else [schedule]
+        selected = select_automatic_schedule(schedules, records, automatic.slot, now)
+        if selected is None or selected.schedule.id != schedule_id or selected.time != automatic.slot:
+            if selected and selected.time > now:
+                _set_automatic_status(schedule_id, day, "waiting", expires=selected.time + datetime.timedelta(minutes=5))
+            return False
+        if limit:
+            owner = claim_day(db, automatic.account, day, schedule_id, limit=limit)
+
+    if owner:
+        task_state["automatic_owner"] = owner
+        _set_automatic_status(schedule_id, day, None)
+    return limit == 0 or owner is not None
+
+
+async def _automatic_history_client(user_id, account):
+    from core.version import get_latest_app_version
+
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        if not user or account_key(user) != account:
+            return None
+        config = get_or_create_system_config(db)
+        app_edition = await get_latest_app_version(db=db)
+        utc = str(int(time.time()))
+        token = await _login_run_user(user, config, app_edition, utc)
+        return YunCore(
+            token, user.device_id, user.device_name, user.uuid, "", utc,
+            user.school_host, user.school_id, app_edition, config.yun_md5key, config.yun_platform,
+            config.yun_public_key, config.yun_private_key, config.yun_cipherkey, config.yun_cipherkey_encrypted, {},
+        )
+
+
+async def evaluate_automatic_schedules(user_id: int, automatic: AutomaticStart):
+    day = automatic.slot.date()
+    if business_now().date() != day:
+        return
+    with SessionLocal() as db:
+        limit = account_daily_limit(db, automatic.account)
+        if limit:
+            if confirmed_count(db, automatic.account, day) >= limit:
+                return
+            claimed = get_day(db, automatic.account, day)
+            if claimed and claimed.owner_token in _active_automatic_owners():
+                return
+        if limit or automatic.schedule_id is None:
+            schedules = account_schedules(db, automatic.account)
+        else:
+            schedule = db.get(Schedule, automatic.schedule_id)
+            schedules = [schedule] if schedule and schedule.user_id == user_id else []
+    due = [schedule for schedule in schedules if schedule_slot_at(schedule, automatic.slot)]
+    if not due:
+        return
+
+    state, records = "clear", []
+    if limit or any(schedule_needs_history(schedule, automatic.slot) for schedule in schedules):
+        try:
+            core = await _automatic_history_client(user_id, automatic.account)
+            if core is None:
+                return
+            state, records = await _check_automatic_day(core, automatic, limit)
+        except Exception as exc:
+            logger.warning(f"检查自动计划 #{due[0].id} 的云端状态失败: {type(exc).__name__}")
+            state, records = "pending", None
+
+    now = business_now()
+    selected = select_automatic_schedule(schedules, records, automatic.slot, now) if state == "clear" else None
+    selected_time = selected.time if selected else None
+    for schedule in schedules:
+        _set_automatic_status(schedule.id, day, None)
+    for schedule in due:
+        if state == "pending":
+            _set_automatic_status(schedule.id, day, "pending")
+        elif selected_time and selected_time > automatic.slot:
+            _set_automatic_status(schedule.id, day, "waiting", expires=selected_time + datetime.timedelta(minutes=5))
+        else:
+            _set_automatic_status(schedule.id, day, None)
+
+    if selected is None or selected.time != automatic.slot:
+        return
+    schedule = selected.schedule
+    max_delay = clamp_delay_for_period(
+        selected.time, selected.period, schedule.random_delay_minutes or 0, custom_period=selected.custom_period,
+    )
+    midnight = selected.time.replace(hour=0, minute=0) + datetime.timedelta(days=1)
+    max_delay = min(max_delay, int((midnight - selected.time).total_seconds()) - 1)
+    delay = datetime.timedelta(seconds=random.randint(0, max_delay))
+    run_at = max(now, selected.time + delay)
+    if run_at.date() != day or not selected.is_open(run_at):
+        return
+    if run_at > now:
+        _set_automatic_status(schedule.id, day, "waiting", expires=run_at + datetime.timedelta(minutes=5))
+    try:
+        scheduler.add_job(
+            run_job_for_user, "date", run_date=run_at,
+            args=[schedule.user_id, schedule.id], kwargs={"automatic": automatic},
+            id=f"auto-run-{schedule.id}-{selected.time.isoformat()}", misfire_grace_time=300,
+        )
+    except ConflictingIdError:
+        pass
+
 
 def scan_and_run_schedules():
-    """
-    Cron Job scheduled every minute. Scans Schedules for matches to current HH:MM.
-    """
-    shanghai_tz = pytz.timezone('Asia/Shanghai')
-    now = datetime.datetime.now(shanghai_tz)
-    
-    current_time_str = now.strftime("%H:%M")
-    current_weekday = str(now.isoweekday())
-    
-    db: Session = SessionLocal()
+    tick = business_now().replace(second=0, microsecond=0)
     try:
-        # 查询设定时间与当前北京时间匹配的所有计划，进行精细化判定与诊断
-        matched_schedules = db.query(Schedule).filter(
-            Schedule.target_time == current_time_str
-        ).all()
-        
-        for sched in matched_schedules:
-            if not sched.user:
-                continue
-            username = sched.user.username
-            
-            # 1. 检查计划是否激活
-            if not sched.is_active:
-                logger.warning(f"[定时调度跳过] 计划 #{sched.id} (用户: {username}) 到达设定时间 {current_time_str}，但该计划未启用 (is_active=False，状态: {sched.last_run_status})，请在任务管理中开启开关")
-                continue
-                
-            # 2. 检查星期是否在执行周期内
-            if getattr(sched, 'run_days', None):
-                allowed_days = [d.strip() for d in sched.run_days.split(',') if d.strip()]
-                if allowed_days and current_weekday not in allowed_days:
-                    logger.info(f"[定时调度跳过] 计划 #{sched.id} (用户: {username}) 设定时间为 {current_time_str}，但今天(周{current_weekday})不在允许执行周期 {allowed_days} 中")
+        with SessionLocal() as db:
+            matched = db.query(Schedule, User).join(User, Schedule.user_id == User.id).filter(
+                Schedule.is_active.is_(True),
+                (Schedule.target_time == tick.strftime("%H:%M")) | Schedule.custom_periods.is_not(None),
+            ).order_by(Schedule.id).all()
+            limits = daily_limits_by_account(db)
+            seen_accounts = set()
+            for schedule, user in matched:
+                account = account_key(user)
+                if not all(account) or account in seen_accounts or schedule_slot_at(schedule, tick) is None:
                     continue
-                    
-            # 3. 防止同一分钟重复触发
-            if sched.last_run_time and sched.last_run_time.strftime("%Y-%m-%d %H:%M") == now.strftime("%Y-%m-%d %H:%M"):
-                continue
-                
-            # 4. 随机延迟与任务派发
-            delay_secs = random.randint(0, sched.random_delay_minutes * 60) if sched.random_delay_minutes and sched.random_delay_minutes > 0 else 0
-            if delay_secs > 0:
-                import datetime as dt
-                run_time = now + dt.timedelta(seconds=delay_secs)
-                logger.info(f"[定时任务触发] 用户 [{username}] 计划 #{sched.id} 命中设定时间 {current_time_str} (随机延迟 {delay_secs//60}分{delay_secs%60}秒，预计起跑时间: {run_time.strftime('%H:%M:%S')})")
-                scheduler.add_job(
-                    run_job_for_user,
-                    'date',
-                    run_date=run_time,
-                    args=[sched.user_id, sched.id],
-                    misfire_grace_time=300 + delay_secs
-                )
-            else:
-                logger.info(f"[定时任务触发] 用户 [{username}] 计划 #{sched.id} 命中设定时间 {current_time_str}，立即启动打卡")
-                scheduler.add_job(
-                    run_job_for_user,
-                    args=[sched.user_id, sched.id],
-                    misfire_grace_time=300
-                )
-    except Exception as e:
-        logger.error(f"扫描定时计划异常: {e}")
-    finally:
-        db.close()
+                limit = limits.get(account, 0)
+                if limit:
+                    seen_accounts.add(account)
+                automatic = AutomaticStart(account, tick, None if limit else schedule.id)
+                try:
+                    scheduler.add_job(
+                        evaluate_automatic_schedules,
+                        args=[schedule.user_id, automatic],
+                        id=f"auto-select-{schedule.id}-{tick.isoformat()}", misfire_grace_time=300,
+                    )
+                except ConflictingIdError:
+                    pass
+    except Exception as exc:
+        logger.error(f"扫描定时计划异常: {exc}")
 
 def init_scheduler():
     scheduler.add_job(scan_and_run_schedules, 'cron', minute='*')

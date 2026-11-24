@@ -30,8 +30,15 @@
                                     <div class="action-cell" style="display:flex; gap:8px; align-items:center;">
                                         <button class="btn btn-secondary" onclick="openFaceManager({{ u.id }}, '{{ u.username }}')" title="管理打卡核验人脸照片">
                                             人脸管理
-                                            <span class="badge {% if u.faces|length > 0 %}badge-success{% else %}badge-neutral{% endif %}" id="user-face-badge-{{ u.id }}" style="margin-left:4px; font-size:11px; padding:2px 6px;">
-                                                {{ u.faces|length }} 张
+                                            {% set face_ns = namespace(m=0, n=0) %}
+                                            {% for f in u.faces %}
+                                                {% if f.is_qualified %}
+                                                    {% if f.scene_type == 'morning' %}{% set face_ns.m = face_ns.m + 1 %}{% endif %}
+                                                    {% if f.scene_type == 'night' %}{% set face_ns.n = face_ns.n + 1 %}{% endif %}
+                                                {% endif %}
+                                            {% endfor %}
+                                            <span class="badge {% if face_ns.m or face_ns.n %}badge-success{% else %}badge-neutral{% endif %}" id="user-face-badge-{{ u.id }}" style="margin-left:4px; font-size:11px; padding:2px 6px;">
+                                                白天 {{ face_ns.m }} 张 · 夜间 {{ face_ns.n }} 张
                                             </span>
                                         </button>
                                         <button class="btn btn-info" onclick="viewHistory({{ u.id }}, '{{ u.username }}')">云端记录</button>

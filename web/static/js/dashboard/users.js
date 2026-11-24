@@ -11,7 +11,7 @@
                 if (result.success) {
                     location.reload();
                 } else {
-                    showAlert(result.message);
+                    showAlert(result.message || result.detail?.[0]?.msg || '保存失败');
                 }
             } catch (err) {
                 showAlert('网络异常: ' + err);
@@ -31,7 +31,7 @@
                 if (result.success) {
                     location.reload();
                 } else {
-                    showAlert(result.message);
+                    showAlert(result.message || result.detail?.[0]?.msg || '保存失败');
                 }
             } catch (err) {
                 showAlert('网络异常: ' + err);
@@ -50,6 +50,10 @@
                     document.getElementById('edit_username').value = user.username;
                     document.getElementById('edit_yun_username').value = user.yun_username;
                     document.getElementById('edit_yun_credential').value = '';
+                    document.getElementById('edit_daily_run_limit').value = user.daily_run_limit ?? 0;
+                    const sharedLimit = document.getElementById('edit_daily_run_limit_shared');
+                    sharedLimit.hidden = !user.effective_daily_run_limit || user.effective_daily_run_limit === user.daily_run_limit;
+                    sharedLimit.textContent = sharedLimit.hidden ? '' : `同一云运动账号的实际生效上限为 ${user.effective_daily_run_limit} 次。`;
 
                     const ms = typeof ModernSelect !== 'undefined' && ModernSelect.instances ? ModernSelect.instances.get('edit_school_select_modern') : null;
                     if (ms) {

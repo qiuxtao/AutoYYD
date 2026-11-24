@@ -6,8 +6,6 @@
 let currentFaceUserId = null;
 // 待上传的文件列表
 let pendingFaceFiles = [];
-// 当前账号已绑定的照片数
-let currentExistingFacesCount = 0;
 
 /**
  * 打开人脸管理模态框
@@ -236,6 +234,48 @@ function removePendingFaceFile(idx) {
     }
 }
 
+function getFaceSceneMeta(sceneType) {
+    if (sceneType === 'morning') {
+        return {
+            value: 'morning',
+            label: '☀️ 白天',
+            style: 'background:rgba(251,191,36,0.18); color:#fbbf24; border:1px solid rgba(251,191,36,0.35);'
+        };
+    }
+    if (sceneType === 'night') {
+        return {
+            value: 'night',
+            label: '🌙 夜间',
+            style: 'background:rgba(129,140,248,0.18); color:#818cf8; border:1px solid rgba(129,140,248,0.35);'
+        };
+    }
+    return {
+        value: '',
+        label: '未分类',
+        style: 'background:rgba(59,130,246,0.16); color:#60a5fa; border:1px solid rgba(59,130,246,0.35);'
+    };
+}
+
+async function updateFaceScene(userId, faceId, sceneType) {
+    try {
+        const resp = await fetch(`/api/users/${userId}/faces/${faceId}/scene`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scene_type: sceneType })
+        });
+        const res = await resp.json();
+        if (resp.ok && res.success) {
+            const meta = getFaceSceneMeta(res.scene_type || sceneType);
+            showToast(`已切换为「${meta.label}」`, 'success');
+            await loadUserFaces(userId);
+        } else {
+            showToast(res.message || '更新照片标签失败', 'error');
+        }
+    } catch (err) {
+        showToast('请求失败: ' + err.message, 'error');
+    }
+}
+
 /**
  * 加载用户人脸照片列表
  * @param {number} userId 
@@ -245,13 +285,18 @@ async function loadUserFaces(userId) {
     const loadingEl = document.getElementById('faceListLoading');
     const emptyEl = document.getElementById('faceEmptyState');
     const gridEl = document.getElementById('faceCardsGrid');
-    const countBadge = document.getElementById('faceCountBadge');
+    const sceneGrids = Object.fromEntries(Array.from(gridEl.querySelectorAll('[data-face-scene]'), grid => [grid.dataset.faceScene, grid]));
+    const countBadge = document.getElementById('faceSceneCounts');
     const uploadContainer = document.getElementById('faceUploadContainer');
 
     if (listSection) listSection.style.display = 'block';
     loadingEl.style.display = 'block';
     if (emptyEl) emptyEl.style.display = 'none';
-    gridEl.innerHTML = '';
+    countBadge.style.display = 'none';
+    for (const grid of Object.values(sceneGrids)) {
+        grid.replaceChildren();
+        grid.parentElement.hidden = true;
+    }
 
     try {
         const resp = await fetch(`/api/users/${userId}/faces`);
@@ -266,26 +311,24 @@ async function loadUserFaces(userId) {
         }
 
         const faces = data.faces || [];
-        const count = faces.length;
+        const morningPool = data.morning_count ?? faces.filter(f => f.file_exists !== false && f.is_qualified && f.scene_type === 'morning').length;
+        const nightPool = data.night_count ?? faces.filter(f => f.file_exists !== false && f.is_qualified && f.scene_type === 'night').length;
+        const sceneCounts = `白天 ${morningPool} 张 · 夜间 ${nightPool} 张`;
+        const badgeClass = morningPool || nightPool ? 'badge badge-success' : 'badge badge-neutral';
+        countBadge.innerText = sceneCounts;
+        countBadge.className = badgeClass;
+        countBadge.style.display = '';
 
-        // 记录全局当前已有照片数
-        currentExistingFacesCount = count;
-
-        // 更新弹窗徽章
-        countBadge.innerText = count > 0 ? `已绑定 ${count} 张` : '未绑定照片';
-        countBadge.className = count > 0 ? 'badge badge-success' : 'badge badge-neutral';
-
-        // 更新账号表格行中的徽章
         const rowBadge = document.getElementById(`user-face-badge-${userId}`);
         if (rowBadge) {
-            rowBadge.innerText = `${count} 张`;
-            rowBadge.className = `badge ${count > 0 ? 'badge-success' : 'badge-neutral'}`;
+            rowBadge.innerText = sceneCounts;
+            rowBadge.className = badgeClass;
         }
 
         // 上传区域常开，不限制总数量
         uploadContainer.style.display = 'block';
 
-        if (count === 0) {
+        if (faces.length === 0) {
             if (listSection) listSection.style.display = 'none';
             if (emptyEl) emptyEl.style.display = 'block';
             return;
@@ -295,6 +338,8 @@ async function loadUserFaces(userId) {
 
         // 渲染卡片
         faces.forEach(f => {
+            const sceneGrid = sceneGrids[f.scene_type];
+            if (!sceneGrid) return;
             const card = document.createElement('div');
             card.className = 'face-card';
             card.style.cssText = `
@@ -371,32 +416,60 @@ async function loadUserFaces(userId) {
                 </div>
             ` : '';
 
+            const sceneMeta = getFaceSceneMeta(f.scene_type);
+            const faceBriText = (f.check_detail && f.check_detail.face_brightness != null)
+                ? ` (人脸:${f.check_detail.face_brightness})`
+                : '';
+
             const infoBox = document.createElement('div');
             infoBox.style.cssText = 'font-size: 11px; color: var(--text-secondary); line-height: 1.4; display:flex; flex-direction:column; gap:2px;';
             infoBox.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; gap:4px; flex-wrap:wrap;">
                     ${badgeHtml}
                     <strong style="color:var(--text-primary);">${f.file_size_kb} KB</strong>
                 </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; gap:4px;">
+                    <span class="badge" style="font-size:10px; padding:1px 6px; ${sceneMeta.style}">${sceneMeta.label}</span>
+                    <span style="font-size:10px; color:var(--text-muted);" title="核验抽取累计次数 (按最少使用优先轮换)">已用 ${f.use_count || 0} 次</span>
+                </div>
                 <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${f.filename}">文件: ${f.filename}</div>
                 <div>分辨率: ${f.width}×${f.height} (比值 ${f.aspect_ratio})</div>
-                <div>亮度: ${f.brightness} | 对比度: ${f.contrast}</div>
+                <div>亮度: ${f.brightness}${faceBriText} | 对比度: ${f.contrast}</div>
                 ${origErrorNoteHtml}
                 ${missingWarningHtml}
                 <div style="color:var(--text-muted); font-size:10px; margin-top:2px;">${f.created_at}</div>
             `;
 
+            // 照片标签切换按钮组
+            const sceneSwitchRow = document.createElement('div');
+            sceneSwitchRow.style.cssText = 'display:grid; grid-template-columns:repeat(2, 1fr); gap:4px; margin-top:auto;';
+            ['morning', 'night'].map(getFaceSceneMeta).forEach(opt => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const active = sceneMeta.value === opt.value;
+                btn.className = 'btn btn-secondary';
+                btn.style.cssText = `padding:3px 4px; font-size:10px; border-radius:4px; ${active ? 'border-color:var(--primary); color:#fff; background:rgba(59,130,246,0.28); font-weight:600;' : 'opacity:0.75;'}`;
+                btn.innerText = opt.label;
+                btn.title = active ? `当前已设为${opt.label}` : `点击切换为${opt.label}`;
+                btn.onclick = () => {
+                    if (!active) updateFaceScene(userId, f.id, opt.value);
+                };
+                sceneSwitchRow.appendChild(btn);
+            });
+
             // 删除按钮
             const delBtn = document.createElement('button');
             delBtn.className = 'btn btn-danger';
-            delBtn.style.cssText = 'padding: 4px 8px; font-size: 11px; margin-top: auto;';
+            delBtn.style.cssText = 'padding: 4px 8px; font-size: 11px;';
             delBtn.innerText = (f.file_exists === false) ? '清理失效记录' : '删除照片';
             delBtn.onclick = () => confirmDeleteFace(userId, f.id);
 
             card.appendChild(imgContainer);
             card.appendChild(infoBox);
+            card.appendChild(sceneSwitchRow);
             card.appendChild(delBtn);
-            gridEl.appendChild(card);
+            sceneGrid.appendChild(card);
+            sceneGrid.parentElement.hidden = false;
         });
 
     } catch (err) {
@@ -431,6 +504,8 @@ async function handleFaceUpload(e) {
     const results = [];
     let successCount = 0;
     let failedCount = 0;
+    const sceneSelectEl = document.getElementById('faceUploadSceneSelect');
+    const selectedScene = sceneSelectEl ? sceneSelectEl.value : 'auto';
 
     try {
         for (let i = 0; i < totalCount; i++) {
@@ -440,6 +515,7 @@ async function handleFaceUpload(e) {
 
             const formData = new FormData();
             formData.append('files', file);
+            formData.append('scene_type', selectedScene);
 
             try {
                 const resp = await fetch(`/api/users/${currentFaceUserId}/faces/upload`, {
@@ -514,12 +590,19 @@ async function handleFaceUpload(e) {
                         ⚠️ 原图官方报错: <strong>${item.original_error}</strong> ➔ 已执行智能安全取景裁剪，经官方质量门二次严格复检通过！
                     </div>
                 ` : '';
+                const itemSceneMeta = getFaceSceneMeta(item.scene_type);
+                const sceneBadge = `
+                    <span style="${itemSceneMeta.style} border-radius:3px; padding:1px 5px; font-size:10px; font-weight:normal;">
+                        ${itemSceneMeta.label}
+                    </span>
+                `;
                 resultItemsHtml += `
                     <div style="margin-top:4px; padding:6px 8px; background:rgba(40, 167, 69, 0.08); border:1px solid rgba(40, 167, 69, 0.2); border-radius:4px; font-size:11px;">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <span style="color:#28a745; font-weight:bold;">✔ 达标</span>
                             <strong style="color:var(--text-primary);">${item.filename}</strong>
                             ${preprocessBadge}
+                            ${sceneBadge}
                             <span style="margin-left:auto; color:#28a745;">已压缩至 ${item.file_size_kb} KB</span>
                         </div>
                         ${origErrorHtml}

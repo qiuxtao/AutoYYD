@@ -15,6 +15,7 @@
         
         window.allScheduleGroups = {};
         window.currentSelectedScheduleGroupId = null;
+        const defaultSchedulePeriod = { name: '全天', start: '00:00', end: '23:59', target: 0 };
         let currentExecModalStepIds = new Set();
         let currentExecModalStepFingerprints = new Set();
 
@@ -34,31 +35,133 @@
             return parts.map(d => daysMap[d] || d).join('、');
         }
         
-        function editGroup(groupId, groupName, time, route, delay, userIdsStr, runDaysStr, targetRunCount) {
-            document.getElementById('edit_group_id').value = groupId;
-            document.getElementById('edit_group_name').value = groupName !== 'null' && groupName !== 'undefined' ? groupName : '';
-            document.getElementById('edit_sched_time').value = time;
+        function openScheduleForm() {
+            const rows = document.getElementById('add_sched_custom_rows');
+            if (!rows.childElementCount) {
+                addCustomSchedulePeriod('add', defaultSchedulePeriod);
+            }
+            openModal('scheduleModal');
+        }
+
+        function addCustomSchedulePeriod(mode, period = null) {
+            const container = document.getElementById(`${mode}_sched_custom_rows`);
+            const template = document.getElementById('customSchedulePeriodRow');
+            const row = template.content.firstElementChild.cloneNode(true);
+            row.querySelectorAll('[data-period-field]').forEach(input => {
+                const field = input.dataset.periodField;
+                input.value = period?.[field] ?? (field === 'target' ? '0' : '');
+            });
+            row.querySelector('[data-remove-period]').addEventListener('click', () => {
+                row.remove();
+                updateSchedulePeriodControls(mode);
+            });
+            container.append(row);
+            updateSchedulePeriodControls(mode);
+            if (!period) row.querySelector('input').focus();
+        }
+
+        function showScheduleFormError(mode, message) {
+            const error = document.getElementById(`${mode}_sched_custom_error`);
+            error.textContent = message;
+            error.hidden = !message;
+        }
+
+        function updateSchedulePeriodControls(mode) {
+            const rows = document.getElementById(`${mode}_sched_custom_rows`);
+            for (const button of rows.querySelectorAll('[data-remove-period]')) {
+                button.style.display = rows.childElementCount > 1 ? '' : 'none';
+            }
+            showScheduleFormError(mode, '');
+        }
+
+        function readCustomSchedulePeriods(mode) {
+            const container = document.getElementById(`${mode}_sched_custom_rows`);
+            return Array.from(container.querySelectorAll('[data-custom-period]'), row => {
+                const fields = Object.fromEntries(Array.from(row.querySelectorAll('[data-period-field]'), input => [
+                    input.dataset.periodField, input.value.trim()
+                ]));
+                return { ...fields, target: fields.target === '' ? NaN : Number(fields.target) };
+            });
+        }
+
+        function validateCustomSchedulePeriods(periods) {
+            if (!periods.length) return '请填写至少一个运行时段。';
+            const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+            for (const [index, period] of periods.entries()) {
+                const { name, start, end, trigger_time, target } = period;
+                const label = `第 ${index + 1} 个时段`;
+                if (!name) return `${label}需要填写名称。`;
+                if (![start, end, trigger_time].every(time => clock.test(time))) {
+                    return `${label}需要有效的开始、结束和触发时间。`;
+                }
+                const inWindow = start <= end
+                    ? start <= trigger_time && trigger_time <= end
+                    : trigger_time >= start || trigger_time <= end;
+                if (!inWindow) return `${label}的触发时间须在起止时间内。`;
+                if (!Number.isSafeInteger(target) || target < 0) return `${label}的目标次数须为非负整数。`;
+            }
+            return '';
+        }
+
+        async function submitScheduleForm(event, mode) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const periods = readCustomSchedulePeriods(mode);
+            const error = validateCustomSchedulePeriods(periods);
+            showScheduleFormError(mode, error);
+            if (error) return;
+
+            const data = new FormData(form);
+            data.set('custom_periods', JSON.stringify(periods));
+
+            const submit = form.querySelector('button[type="submit"]');
+            submit.disabled = true;
+            try {
+                const response = await fetch(form.action, { method: 'POST', body: data });
+                if (response.ok && response.redirected) {
+                    window.location.assign(response.url);
+                    return;
+                }
+                const result = await response.json().catch(() => null);
+                if (!response.ok || !result?.success) {
+                    throw new Error(typeof result?.detail === 'string' ? result.detail : `保存任务组失败（${response.status}）`);
+                }
+                closeModal(mode === 'edit' ? 'editScheduleModal' : 'scheduleModal');
+                await loadSchedules();
+            } catch (err) {
+                showScheduleFormError(mode, err.message || '保存任务组时发生网络错误。');
+            } finally {
+                submit.disabled = false;
+            }
+        }
+
+        function editGroup(groupKey) {
+            const group = window.allScheduleGroups[groupKey];
+            if (!group) return;
+            document.getElementById('edit_group_id').value = group.group_id;
+            document.getElementById('edit_group_name').value = group.group_name || '';
+            const customPeriods = group.custom_periods?.length ? group.custom_periods : (group.editable_periods || [{
+                ...defaultSchedulePeriod, trigger_time: group.target_time, target: group.target_run_count || 0,
+            }]);
+            document.getElementById('edit_sched_custom_rows').replaceChildren();
+            customPeriods.forEach(period => addCustomSchedulePeriod('edit', period));
             
             // 更新 ModernSelect 的值
             const ms = ModernSelect.instances.get('edit_sched_route_modern');
             if (ms) {
-                ms.setValue(route);
+                ms.setValue(group.route_type);
             } else {
-                document.getElementById('edit_sched_route').value = route;
+                document.getElementById('edit_sched_route').value = group.route_type;
             }
             
-            document.getElementById('edit_sched_delay').value = delay;
-            document.getElementById('edit_sched_target_count').value = targetRunCount || 0;
+            document.getElementById('edit_sched_delay').value = group.random_delay_minutes;
             
-            const userIds = JSON.parse(decodeURIComponent(userIdsStr));
+            const userIds = group.tasks.map(task => task.user_id);
             document.querySelectorAll('.edit-group-user-cb').forEach(cb => {
                 cb.checked = userIds.includes(parseInt(cb.value));
             });
 
-            if (runDaysStr === 'undefined' || runDaysStr === null || runDaysStr === '') {
-                runDaysStr = '1,2,3,4,5,6,7';
-            }
-            const runDays = runDaysStr.split(',');
+            const runDays = (group.run_days || '1,2,3,4,5,6,7').split(',');
             document.querySelectorAll('.edit-group-rundays-cb').forEach(cb => {
                 cb.checked = runDays.includes(cb.value);
             });
@@ -131,26 +234,29 @@
 
             // 渲染组配置摘要卡片
             if (metaCard) {
-                const userIdsEncoded = encodeURIComponent(JSON.stringify(group.tasks.map(t => t.user_id)));
                 const safeGroupId = safeJS(group.group_id);
                 const safeGroupName = safeJS(group.group_name);
-                const safeRouteType = safeJS(group.route_type);
-                const safeTime = safeJS(group.target_time);
-                const safeRunDays = safeJS(group.run_days);
 
                 const isMissing = window.availableGroups && !window.availableGroups.includes(group.route_type);
                 const routeDisplay = isMissing ? `<span style="text-decoration:line-through; color:#ef4444;">${escapeHtml(group.route_type)}</span> <span style="color:#ef4444; font-size:11px;">(路线已丢失)</span>` : `${escapeHtml(group.route_type)}`;
-                const targetRunsBadge = group.target_run_count > 0 
+                const customPeriods = group.custom_periods || group.editable_periods || [];
+                const timeBadges = customPeriods.length ? customPeriods.map(period => `
+                    <span class="badge badge-info">
+                        ${escapeHtml(period.name)} ${escapeHtml(period.start)}–${escapeHtml(period.end)} · ${escapeHtml(period.trigger_time)} 触发
+                    </span>`).join('') : `
+                    <span style="color:var(--primary); font-weight:700; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.25); padding:2px 8px; border-radius:6px; display:flex; align-items:center; gap:4px;">
+                        <i class="far fa-clock"></i> ${escapeHtml(group.target_time)}
+                    </span>
+                `;
+                const targetRunsBadge = group.target_run_count > 0
                     ? `<span style="color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.25); padding:2px 8px; border-radius:6px; font-size:12px;"><i class="fas fa-flag" style="margin-right:4px;"></i>目标 ${group.target_run_count} 次</span>` 
-                    : `<span style="color:var(--text-muted); background:rgba(255,255,255,0.05); padding:2px 8px; border-radius:6px; font-size:12px;">不限目标跑次</span>`;
+                    : '';
 
                 metaCard.style.display = 'block';
                 metaCard.innerHTML = `
                     <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
                         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px;">
-                            <span style="color:var(--primary); font-weight:700; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.25); padding:2px 8px; border-radius:6px; display:flex; align-items:center; gap:4px;">
-                                <i class="far fa-clock"></i> ${escapeHtml(group.target_time)}
-                            </span>
+                            ${timeBadges}
                             <span style="color:var(--text-main); background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:6px;">
                                 ${formatRunDays(group.run_days)}
                             </span>
@@ -160,10 +266,10 @@
                             <span style="color:var(--text-main); background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:6px; display:flex; align-items:center; gap:4px;">
                                 <i class="fas fa-route" style="opacity:0.8;"></i> ${routeDisplay}
                             </span>
-                            ${targetRunsBadge}
+                            ${customPeriods.length ? '' : targetRunsBadge}
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; margin-left:auto;">
-                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" onclick="editGroup('${safeGroupId}', '${safeGroupName}', '${safeTime}', '${safeRouteType}', ${group.random_delay_minutes}, '${userIdsEncoded}', '${safeRunDays}', ${group.target_run_count})">
+                            <button type="button" class="btn btn-warning btn-sm" style="white-space:nowrap;" data-edit-schedule-group>
                                 编辑组配置
                             </button>
                             <form id="delete-group-${safeGroupId}" action="/schedules/delete_group" method="POST" style="margin:0;">
@@ -175,6 +281,7 @@
                         </div>
                     </div>
                 `;
+                metaCard.querySelector('[data-edit-schedule-group]').addEventListener('click', () => editGroup(groupId));
             }
 
             // 渲染平铺表格
@@ -183,6 +290,12 @@
                 return;
             }
 
+            const autoStatuses = {
+                waiting: { label: '等待自动执行', style: 'badge-neutral' },
+                running: { label: '自动执行中', style: 'badge-info' },
+                pending: { label: '今日待确认', style: 'badge-warning' },
+                qualified: { label: '今日已达上限', style: 'badge-success' }
+            };
             let html = '';
             group.tasks.forEach(s => {
                 const status = (s.last_run_status || '未运行').trim();
@@ -199,23 +312,53 @@
                     statusBadge = '<span class="badge badge-neutral badge-status">未运行</span>';
                 }
                 
+                const autoStatus = autoStatuses[s.auto_status];
+                const autoStatusBadge = autoStatus
+                    ? `<div style="margin-top:4px;"><span class="badge ${autoStatus.style} badge-status" title="今日自动调度状态">${autoStatus.label}</span></div>`
+                    : '';
+                const dailyCount = s.daily_run_limit > 0
+                    ? `<div style="margin-top:4px; color:var(--text-muted); font-size:11px;">今日确认合格 ${s.daily_qualified_count}/${s.daily_run_limit}</div>`
+                    : '';
+
                 const qualified = s.current_qualified_runs || 0;
+                const morningRuns = s.current_morning_runs || 0;
+                const nightRuns = s.current_night_runs || 0;
+                const effectivePeriod = (s.run_period || group.run_period || 'any').toLowerCase();
                 const target = s.target_run_count || 0;
                 const syncStatus = s.term_sync_status || 'success';
                 const syncError = s.term_sync_error || '';
                 const progStyle = "margin-left: 8px; font-size: 11px; padding: 0 7px; height: 20px; min-width: auto; line-height: 18px; border-radius: 10px;";
                 let termProgressHtml = '';
 
-                if (syncStatus === 'failed') {
-                    termProgressHtml = `<span class="badge badge-error" style="${progStyle}; cursor:pointer;" title="学期进度同步失败: ${escapeHtml(syncError)}">⚠️ 同步失败</span>`;
+                const periodQualified = effectivePeriod === 'morning'
+                    ? morningRuns
+                    : (effectivePeriod === 'night' ? nightRuns : qualified);
+                const periodIcon = effectivePeriod === 'morning'
+                    ? '☀️ 晨跑'
+                    : (effectivePeriod === 'night' ? '🌙 夜跑' : '🏃 累计');
+
+                const syncFailureBadge = syncStatus === 'failed'
+                    ? `<span class="badge badge-error" style="${progStyle}; cursor:pointer;" title="学期进度同步失败: ${escapeHtml(syncError)}">⚠️ 同步失败</span>`
+                    : '';
+                if (s.custom_periods?.length) {
+                    termProgressHtml = s.custom_periods.map((period, index) => {
+                        const count = s.custom_period_progress?.[index];
+                        const synced = Number.isInteger(count);
+                        const targetText = period.target > 0 ? `/${period.target}` : ' 次';
+                        const progress = synced ? `${count}${targetText}` : (period.target > 0 ? `待同步 · 目标 ${period.target}` : '待同步');
+                        const badge = !synced ? 'badge-neutral' : (period.target > 0 && count >= period.target ? 'badge-warning' : 'badge-info');
+                        return `<span class="badge ${badge}" style="${progStyle} margin-bottom:4px;">${escapeHtml(period.name)} ${progress}</span>`;
+                    }).join('') + syncFailureBadge;
+                } else if (syncFailureBadge) {
+                    termProgressHtml = syncFailureBadge;
                 } else if (target > 0) {
-                    if (qualified >= target) {
-                        termProgressHtml = `<span class="badge badge-warning" style="${progStyle}" title="当前学期已合格: ${qualified} 次 / 目标: ${target} 次 (已达标)">🎯 ${qualified}/${target} 次</span>`;
+                    if (periodQualified >= target) {
+                        termProgressHtml = `<span class="badge badge-warning" style="${progStyle}" title="该时段合格: ${periodQualified} 次 / 目标: ${target} 次 (已达标)">🎯 ${periodIcon} ${periodQualified}/${target}</span>`;
                     } else {
-                        termProgressHtml = `<span class="badge badge-info" style="${progStyle}" title="当前学期已合格: ${qualified} 次 / 目标: ${target} 次">🏃 ${qualified}/${target} 次</span>`;
+                        termProgressHtml = `<span class="badge badge-info" style="${progStyle}" title="该时段合格: ${periodQualified} 次 / 目标: ${target} 次">${periodIcon} ${periodQualified}/${target}</span>`;
                     }
                 } else {
-                    termProgressHtml = `<span class="badge badge-neutral" style="${progStyle}" title="当前学期累计合格跑次: ${qualified} 次">🏃 ${qualified} 次</span>`;
+                    termProgressHtml = '<span style="color:var(--text-muted);">—</span>';
                 }
                 
                 html += `
@@ -232,7 +375,7 @@
                     <td data-label="学期进度" style="vertical-align: middle;">
                         ${termProgressHtml}
                     </td>
-                    <td data-label="上次状态" style="vertical-align: middle;">${statusBadge}</td>
+                    <td data-label="上次状态" style="vertical-align: middle;">${statusBadge}${autoStatusBadge}${dailyCount}</td>
                     <td data-label="结束时间" class="log-time" style="vertical-align: middle;">${escapeHtml(s.last_run_time || '-')}</td>
                     <td data-label="操作" style="vertical-align: middle; white-space: nowrap; min-width: 175px;">
                         <div class="action-cell" style="display:flex; gap:8px; align-items: center; flex-wrap: nowrap;" onclick="event.stopPropagation();">
@@ -278,6 +421,10 @@
                                 random_delay_minutes: s.random_delay_minutes,
                                 run_days: s.run_days || '1,2,3,4,5,6,7',
                                 target_run_count: s.target_run_count || 0,
+                                run_period: s.run_period || 'any',
+                                raw_run_period: s.raw_run_period || 'auto',
+                                custom_periods: s.custom_periods,
+                                editable_periods: s.editable_periods,
                                 tasks: []
                             };
                         }

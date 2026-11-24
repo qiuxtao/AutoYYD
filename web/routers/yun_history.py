@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from core.task_periods import qualified_minute_counts
 from web import models
 from web.database import get_db
 from web.dependencies import check_admin
@@ -95,13 +96,19 @@ async def get_user_history_by_term_json(user_id: int, term_value: str, token: st
             return JSONResponse({"success": False, "message": data})
             
         if success and isinstance(data, list):
+            for r in data:
+                if isinstance(r, dict):
+                    r["run_period"] = YunCore.classify_run_record_period(r)
+            summary = YunCore.summarize_term_runs(data)
             # 只有确认为当前在读学期时，才同步更新用户的当前学期跑次统计
             if is_current == 1:
                 try:
                     from datetime import datetime as _dt
-                    qualified = sum(1 for r in data if str(r.get('qualified',''))=='1' or r.get('qualified') is True or str(r.get('isQualified',''))=='1' or r.get('isQualified') is True or str(r.get('qualifiedStatus','')) in ['1','合格'])
-                    user.current_qualified_runs = qualified
-                    user.current_total_runs = len(data)
+                    user.current_qualified_runs = summary["effective_qualified"]
+                    user.current_morning_runs = summary["morning_qualified"]
+                    user.current_night_runs = summary["night_qualified"]
+                    user.current_total_runs = summary["total_runs"]
+                    user.term_qualified_minutes = qualified_minute_counts(data)
                     user.current_term_name = term_name or term_value
                     user.term_runs_updated_at = _dt.now()
                     user.term_sync_status = "success"
@@ -109,6 +116,7 @@ async def get_user_history_by_term_json(user_id: int, term_value: str, token: st
                     db.commit()
                 except Exception:
                     pass
+            return JSONResponse({"success": True, "data": data, "summary": summary})
 
         return JSONResponse({"success": True, "data": data})
         
