@@ -7,7 +7,7 @@
                         <span class="badge badge-success" style="font-size: 13px;">共 {{ users|length }} 个账户</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                        <button class="btn btn-secondary" onclick="syncAllTermProgress()" id="btnSyncTermProgress" style="display:flex; align-items:center; gap:6px;" title="从云运动拉取所有用户当前学期的有效合格跑次">
+                        <button class="btn btn-secondary" onclick="syncAllTermProgress()" id="btnSyncTermProgress" style="display:flex; align-items:center; gap:6px;" title="从云运动同步所有账户的当前学期进度">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                             <span>同步学期进度</span>
                         </button>
@@ -34,7 +34,7 @@
                         <thead>
                             <tr>
                                 <th style="width: 25%">账户 / 开关</th>
-                                <th style="width: 18%">学期进度</th>
+                                <th style="width: 18%">学期有效进度</th>
                                 <th style="width: 15%">上次运行状态</th>
                                 <th style="width: 18%">上次执行结束时间</th>
                                 <th style="width: 24%; min-width: 175px;">操作</th>

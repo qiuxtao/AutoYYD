@@ -23,6 +23,16 @@
             }
         }
 
+        function getCloudHistoryStatus(run) {
+            const qualified = run.qualification_state === 'qualified';
+            const effective = run.effective_runs;
+            if (qualified && effective === 0) return { text: '无效', badge: 'badge-warning' };
+            if (qualified || (Number.isSafeInteger(effective) && effective > 0)) {
+                return { text: '达标', badge: 'badge-success' };
+            }
+            return { text: '不达标', badge: 'badge-error' };
+        }
+
         function copyCloudData() {
             if (!window.currentHistoryData || window.currentHistoryData.length === 0) {
                 showToast('当前没有可复制的数据', 'error');
@@ -54,15 +64,11 @@
                 }
                 let cadenceStr = cadence > 0 ? cadence : "待补全";
                 
-                const q = run.qualified;
-                const iq = run.isQualified;
-                const qs = run.qualifiedStatus;
-                const isOkFast = (q == 1 || q == "1" || q === true || iq == 1 || iq == "1" || iq === true || qs == 1 || qs == "1" || qs === "合格");
-                let statusStr = isOkFast ? "合格" : "未合格";
+                const status = getCloudHistoryStatus(run).text;
                 
                 let mileage = run.recordMileage || '0';
                 
-                tsv += `${rtime}\t${statusStr}\t${durStr}\t${paceStr}\t${cadenceStr}\t${mileage}\n`;
+                tsv += `${rtime}\t${status}\t${durStr}\t${paceStr}\t${cadenceStr}\t${mileage}\n`;
             });
             
             navigator.clipboard.writeText(tsv).then(() => {
@@ -83,6 +89,7 @@
             document.getElementById('historyLoading').style.display = 'block';
             document.getElementById('historyError').style.display = 'none';
             document.getElementById('historyTableContainer').style.display = 'none';
+            document.getElementById('termStats').style.display = 'none';
             document.getElementById('historyTermSelect').style.display = 'none';
             document.getElementById('current_history_user').value = userId;
 
@@ -110,29 +117,10 @@
                         return getKey(b).localeCompare(getKey(a));
                     });
 
-                    const termData = sortedRawTerms.map(t => ({ id: t.value, name: t.key }));
-                    
-                    // 智能识别当前在读学期（优先根据 sjd 时间区间如 2026.09.01-2027.01.31 匹配当前日期）
-                    const today = new Date();
-                    const pad = (n) => String(n).padStart(2, '0');
-                    const todayStr = `${today.getFullYear()}.${pad(today.getMonth() + 1)}.${pad(today.getDate())}`;
-                    
-                    let currentTerm = sortedRawTerms.find(t => {
-                        if (t.sjd && t.sjd.includes('-')) {
-                            const parts = t.sjd.split('-');
-                            if (parts.length === 2) {
-                                const start = parts[0].trim();
-                                const end = parts[1].trim();
-                                return todayStr >= start && todayStr <= end;
-                            }
-                        }
-                        return false;
-                    });
-                    if (!currentTerm) {
-                        currentTerm = sortedRawTerms[0];
-                    }
-                    window.currentActiveTermValue = currentTerm ? currentTerm.value : termData[0].id;
-                    window.allTermsMap = new Map(sortedRawTerms.map(t => [t.value, t.key]));
+                    const termData = sortedRawTerms.map(t => ({ id: String(t.value), name: t.key }));
+                    window.currentActiveTermValue = result.current_term_value == null ? null : String(result.current_term_value);
+                    const selectedTerm = window.currentActiveTermValue ?? termData[0].id;
+                    window.allTermsMap = new Map(termData.map(t => [t.id, t.name]));
 
                     const termContainer = document.getElementById('history_term_modern_container');
                     termContainer.style.display = 'block';
@@ -153,17 +141,14 @@
                     } else {
                         termMs.enableSort = false;
                         termMs.data = termData;
-                        termMs.selectedValue = window.currentActiveTermValue;
+                        termMs.selectedValue = selectedTerm;
                         termMs.onSelect = config.onSelect;
                         termMs.init();
                     }
                     
                     document.getElementById('current_history_token').value = result.token;
 
-                    // 默认选择识别出的当前在读学期 (由于配置了 onSelect，这会自动触发该学期的 loadTermHistory)
-                    if (window.currentActiveTermValue) {
-                        termMs.setValue(window.currentActiveTermValue);
-                    }
+                    termMs.setValue(selectedTerm);
                 } else {
                     document.getElementById('historyLoading').style.display = 'none';
                     document.getElementById('historyError').style.display = 'block';
@@ -282,6 +267,7 @@
             document.getElementById('historyLoading').style.display = 'block';
             document.getElementById('historyTableContainer').style.display = 'none';
             document.getElementById('historyError').style.display = 'none';
+            document.getElementById('termStats').style.display = 'none';
 
             try {
                 const userId = document.getElementById('current_history_user').value;
@@ -293,6 +279,8 @@
                 const url = `/api/users/${userId}/history_by_term?term_value=${encodeURIComponent(termVal)}&token=${encodeURIComponent(token)}&is_current=${isCurrent}&term_name=${encodeURIComponent(termName)}`;
                 const response = await fetch(url);
                 const result = await response.json();
+                if (userId !== document.getElementById('current_history_user').value ||
+                    termVal !== document.getElementById('historyTermSelect').value) return;
 
                 if (result.success) {
                     window.currentHistoryData = result.data;
@@ -301,7 +289,10 @@
 
                     document.getElementById('termStats').style.display = 'flex';
                     document.getElementById('termTotalRuns').innerText = result.summary?.total_runs ?? 0;
-                    document.getElementById('termQualifiedCount').innerText = result.summary?.raw_qualified_runs ?? 0;
+                    const effective = result.summary?.effective_runs;
+                    const hasEffectiveCount = Number.isSafeInteger(effective) && effective >= 0;
+                    document.getElementById('termEffectiveCount').innerText = hasEffectiveCount ? effective : '待确认';
+                    document.getElementById('termEffectiveUnit').hidden = !hasEffectiveCount;
 
                     if (!result.data || result.data.length === 0) {
                         termHtml += `<div class="empty-state" style="padding:20px;">该学期尚无相关打卡记录</div>`;
@@ -335,15 +326,8 @@
                             }
                             let cadenceDisplay = cadence > 0 ? `<span style="font-size:1em">${cadence}</span> <span style="font-size:0.8em; color:var(--text-secondary)">步/分</span>` : '<span style="color:var(--text-secondary); font-size:0.9em;">待补全</span>';
 
-                            // If the list API already provides it (sometimes it does as 'qualified')
-                            const q = run.qualified;
-                            const iq = run.isQualified;
-                            const isOkFast = (q == 1 || q == "1" || q === true || iq == 1 || iq == "1" || iq === true);
-                            
-                            let statusDisplay = '<span class="badge badge-error" id="status_' + run.id + '">未合格</span>';
-                            if (isOkFast) {
-                                statusDisplay = '<span class="badge badge-success" id="status_' + run.id + '">合格</span>';
-                            }
+                            const status = getCloudHistoryStatus(run);
+                            const statusDisplay = `<span class="badge ${status.badge}" id="status_${run.id}">${status.text}</span>`;
 
                             termHtml += `<tr style="cursor: pointer;" onclick="previewCloudRoute('${run.id}', '${run.recordMileage || 0}')">
                                 <td data-label="结束时间" style="color:var(--text-main);">${displayTime}</td>
@@ -362,7 +346,7 @@
                     document.getElementById('historyLoading').style.display = 'none';
                     document.getElementById('historyTableContainer').style.display = 'block';
                     document.getElementById('historyButtonsWrapper').style.display = 'flex';
-                    if (isCurrent === 1 && typeof loadSchedules === 'function') {
+                    if (result.is_current && typeof loadSchedules === 'function') {
                         loadSchedules();
                     }
                 } else {

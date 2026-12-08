@@ -98,7 +98,7 @@
                     ? start <= trigger_time && trigger_time <= end
                     : trigger_time >= start || trigger_time <= end;
                 if (!inWindow) return `${label}的触发时间须在起止时间内。`;
-                if (!Number.isSafeInteger(target) || target < 0) return `${label}的目标次数须为非负整数。`;
+                if (!Number.isSafeInteger(target) || target < 0) return `${label}的目标有效次数须为非负整数。`;
             }
             return '';
         }
@@ -286,6 +286,7 @@
                 waiting: { label: '等待自动执行', style: 'badge-neutral' },
                 running: { label: '自动执行中', style: 'badge-info' },
                 pending: { label: '今日待确认', style: 'badge-warning' },
+                effective_pending: { label: '有效次数待确认', style: 'badge-warning' },
                 qualified: { label: '今日已达上限', style: 'badge-success' }
             };
             let html = '';
@@ -297,7 +298,11 @@
                 } else if (status === 'Failed' || status === '失败') {
                     statusBadge = '<span class="badge badge-error badge-status">失败</span>';
                 } else if (status === 'Finished (Target Reached)' || status.includes('Target Reached') || status === '已达标') {
-                    statusBadge = '<span class="badge badge-warning badge-status" title="已达到设定目标次数，任务已自动停用">已达标</span>';
+                    statusBadge = '<span class="badge badge-warning badge-status" title="已达到设定目标有效次数，任务已自动停用">已达标</span>';
+                } else if (status === '目标待复核') {
+                    statusBadge = '<span class="badge badge-warning badge-status" title="云端有效次数尚未达到目标，可重新启用任务">目标待复核</span>';
+                } else if (status === '目标待确认') {
+                    statusBadge = '<span class="badge badge-warning badge-status" title="等待云端有效次数以确认是否达标">目标待确认</span>';
                 } else if (status === 'Running' || status === '运行中') {
                     statusBadge = '<span class="badge badge-info badge-status">运行中</span>';
                 } else if (status === 'Pending' || status === '未运行') {
@@ -325,7 +330,7 @@
                         const count = s.custom_period_progress?.[index];
                         const synced = Number.isInteger(count);
                         const targetText = period.target > 0 ? `/${period.target}` : ' 次';
-                        const progress = synced ? `${count}${targetText}` : (period.target > 0 ? `待同步 · 目标 ${period.target}` : '待同步');
+                        const progress = synced ? `${count}${targetText}` : (period.target > 0 ? `待确认 · 目标 ${period.target}` : '待确认');
                         const badge = !synced ? 'badge-neutral' : (period.target > 0 && count >= period.target ? 'badge-warning' : 'badge-info');
                         return `<span class="badge ${badge}" style="${progStyle} margin-bottom:4px;">${escapeHtml(period.name)} ${progress}</span>`;
                     }).join('') + syncFailureBadge;
@@ -346,7 +351,7 @@
                             <span style="margin-left: 10px; font-weight: 500;">${escapeHtml(s.username)}</span>
                         </div>
                     </td>
-                    <td data-label="学期进度" style="vertical-align: middle;">
+                    <td data-label="学期有效进度" style="vertical-align: middle;">
                         ${termProgressHtml}
                     </td>
                     <td data-label="上次状态" style="vertical-align: middle;">${statusBadge}${autoStatusBadge}${dailyCount}</td>

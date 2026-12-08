@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 
 from core.cloud_accounts import ACCOUNT_WHITESPACE
-from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
+from core.task_periods import TaskPeriod, effective_minute_counts, effective_period_counts, parse_task_periods
 from core.yun import RUN_END_FIELDS, YunCore
 from jobs.daily_quota import account_key, get_day, release_day, sync_qualified_records
 from web.models import Schedule, User
@@ -22,6 +22,14 @@ class ScheduleSlot:
     schedule: Schedule
     time: datetime
     custom_period: TaskPeriod | None = None
+
+    @property
+    def target(self) -> int:
+        return self.custom_period.target if self.custom_period else (self.schedule.target_run_count or 0)
+
+    @property
+    def uses_official_total(self) -> bool:
+        return self.custom_period is None or self.custom_period.covers_full_day
 
     def is_open(self, now: datetime) -> bool:
         return self.custom_period is None or self.custom_period.contains(now.strftime("%H:%M"))
@@ -68,44 +76,43 @@ def account_schedules(db, account: tuple[str, str]) -> list[Schedule]:
     return [schedule for schedule, user in rows if account_key(user) == account]
 
 
-def schedule_needs_history(schedule: Schedule, tick: datetime) -> bool:
-    return any(
-        (slot.custom_period.target if slot.custom_period else (schedule.target_run_count or 0)) > 0
-        for slot in schedule_slots(schedule, tick)
-    )
+def schedule_progress_sources(schedules, tick: datetime) -> tuple[bool, bool]:
+    totals = {slot.uses_official_total for schedule in schedules for slot in schedule_slots(schedule, tick) if slot.target > 0}
+    return False in totals, True in totals
 
 
-def select_automatic_schedule(schedules, records, tick: datetime, now: datetime) -> ScheduleSlot | None:
+def select_automatic_schedule(
+    schedules, records, tick: datetime, now: datetime, *, current_effective_runs: int | None = None,
+) -> tuple[ScheduleSlot | None, set[int]]:
     if tick.date() != now.date():
-        return None
-    qualified_runs = YunCore.summarize_term_runs(records)["raw_qualified_runs"]
-    minute_counts = None
+        return None, set()
+    minute_counts = effective_minute_counts(records, official_total=current_effective_runs)
     current_minute = now.replace(second=0, microsecond=0)
     candidates = []
+    pending = set()
     for schedule in schedules:
         slots = schedule_slots(schedule, tick)
-        custom_periods = [slot.custom_period for slot in slots if slot.custom_period and slot.custom_period.target > 0]
-        if custom_periods and minute_counts is None:
-            minute_counts = qualified_minute_counts(records)
-        custom_progress = dict(zip(custom_periods, period_counts(custom_periods, minute_counts or {})))
+        periods = tuple(slot.custom_period for slot in slots if slot.custom_period and slot.target > 0)
+        progress = dict(zip(periods, effective_period_counts(periods, minute_counts, current_effective_runs)))
         for slot in slots:
             if slot.time < tick or tick < slot.time < current_minute:
                 continue
             if slot.time == tick and not slot.is_open(now):
                 continue
 
-            if slot.custom_period:
-                target = slot.custom_period.target
-                completed = custom_progress.get(slot.custom_period, 0)
-            else:
-                target = schedule.target_run_count or 0
-                completed = qualified_runs
-            remaining = target - completed if target > 0 else 0
-            if target > 0 and remaining <= 0:
-                continue
+            remaining = 0
+            if slot.target > 0:
+                completed = progress[slot.custom_period] if slot.custom_period else current_effective_runs
+                if completed is None:
+                    if slot.time == tick:
+                        pending.add(schedule.id)
+                    continue
+                remaining = slot.target - completed
+                if remaining <= 0:
+                    continue
             candidates.append((-remaining, slot.time, schedule.id, slot))
 
-    return min(candidates)[-1] if candidates else None
+    return (min(candidates)[-1] if candidates else None), pending
 
 
 def reconcile_automatic_day(db, account, day, records, active_owners=(), *, limit=1) -> str:

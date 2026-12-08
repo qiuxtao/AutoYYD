@@ -194,10 +194,14 @@ def ensure_schema_compatibility():
             conn.execute(text("ALTER TABLE users ADD COLUMN daily_run_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_run_limit >= 0)"))
         if "current_qualified_runs" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN current_qualified_runs INTEGER DEFAULT 0"))
+        if "current_effective_runs" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN current_effective_runs INTEGER"))
         if "current_total_runs" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN current_total_runs INTEGER DEFAULT 0"))
         if "term_qualified_minutes" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN term_qualified_minutes JSON"))
+        if "term_effective_minutes" not in user_columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN term_effective_minutes JSON"))
         if "current_term_name" not in user_columns:
             conn.execute(text("ALTER TABLE users ADD COLUMN current_term_name VARCHAR DEFAULT ''"))
         if "term_runs_updated_at" not in user_columns:

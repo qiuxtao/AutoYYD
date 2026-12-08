@@ -85,9 +85,33 @@ def parse_task_periods(value) -> tuple[TaskPeriod, ...]:
     return tuple(periods)
 
 
+def _record_minute(record: dict) -> str | None:
+    from core.yun import BEIJING_TIMEZONE, RUN_END_FIELDS, RUN_START_FIELDS
+
+    for field in RUN_START_FIELDS + RUN_END_FIELDS:
+        value = record.get(field)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        try:
+            if _CLOCK_WITH_SECONDS.fullmatch(value):
+                clock = time.fromisoformat(value)
+            elif _TIMESTAMP.fullmatch(value):
+                timestamp = datetime.fromisoformat(value)
+                if timestamp.tzinfo is not None:
+                    timestamp = timestamp.astimezone(BEIJING_TIMEZONE)
+                clock = timestamp.time()
+            else:
+                continue
+        except (ValueError, OverflowError):
+            continue
+        return clock.strftime("%H:%M")
+    return None
+
+
 def qualified_minute_counts(records) -> dict[str, int]:
     """Count confirmed cloud records by Beijing start minute, falling back to end time."""
-    from core.yun import BEIJING_TIMEZONE, RUN_END_FIELDS, RUN_START_FIELDS, YunCore
+    from core.yun import YunCore
 
     counts = {}
     seen_ids = set()
@@ -97,31 +121,45 @@ def qualified_minute_counts(records) -> dict[str, int]:
         record_id = YunCore.run_record_id(record)
         if record_id is not None and record_id in seen_ids:
             continue
-        for field in RUN_START_FIELDS + RUN_END_FIELDS:
-            value = record.get(field)
-            if not isinstance(value, str):
-                continue
-            value = value.strip()
-            try:
-                if _CLOCK_WITH_SECONDS.fullmatch(value):
-                    clock = time.fromisoformat(value)
-                elif _TIMESTAMP.fullmatch(value):
-                    timestamp = datetime.fromisoformat(value)
-                    if timestamp.tzinfo is not None:
-                        timestamp = timestamp.astimezone(BEIJING_TIMEZONE)
-                    clock = timestamp.time()
-                else:
-                    continue
-            except (ValueError, OverflowError):
-                continue
-            minute = clock.strftime("%H:%M")
-            counts[minute] = counts.get(minute, 0) + 1
-            if record_id is not None:
-                seen_ids.add(record_id)
-            break
+        minute = _record_minute(record)
+        if minute is None:
+            continue
+        counts[minute] = counts.get(minute, 0) + 1
+        if record_id is not None:
+            seen_ids.add(record_id)
+    return counts
+
+
+def effective_minute_counts(records, *, official_total: int | None = None) -> dict[str, int] | None:
+    """按北京时间分配云端有效次数，缺少有效次数或必要钟点时返回待确认。"""
+    from core.yun import YunCore
+
+    entries = YunCore.effective_term_records(records, official_total=official_total)
+    if entries is None:
+        return None
+    counts = {}
+    for record, credited in entries:
+        if credited == 0:
+            continue
+        minute = _record_minute(record)
+        if minute is None:
+            return None
+        counts[minute] = counts.get(minute, 0) + credited
     return counts
 
 
 def period_counts(periods: tuple[TaskPeriod, ...], minute_counts: dict[str, int] | None) -> list[int]:
     counts = minute_counts or {}
     return [sum(count for minute, count in counts.items() if period.contains(minute)) for period in periods]
+
+
+def effective_period_counts(
+    periods: tuple[TaskPeriod, ...],
+    minute_counts: dict[str, int] | None,
+    current_effective_runs: int | None,
+) -> list[int | None]:
+    window_counts = period_counts(periods, minute_counts) if minute_counts is not None else [None] * len(periods)
+    return [
+        current_effective_runs if period.covers_full_day else count
+        for period, count in zip(periods, window_counts)
+    ]

@@ -15,6 +15,13 @@ from base64 import b64encode, b64decode
 from gmssl import sm4, func
 import traceback
 
+from core.http_client import (
+    build_yun_headers,
+    format_http_error_detail,
+    make_session_key,
+    yun_async_client,
+)
+
 BEIJING_TIMEZONE = pytz.timezone("Asia/Shanghai")
 RUN_START_FIELDS = ("recordStartTime", "startTime")
 RUN_END_FIELDS = ("recordEndTime", "endTime")
@@ -25,7 +32,7 @@ class YunCore:
     def __init__(self, token, device_id, device_name, uuid, sign, utc, 
                  school_host, school_id, app_edition, md5key, platform,
                  public_key, private_key, cipherkey, cipherkeyencrypted,
-                 run_config):
+                 run_config, sys_edition=""):
         self.my_token = token
         self.my_device_id = device_id
         self.my_device_name = device_name
@@ -35,8 +42,10 @@ class YunCore:
         self.my_host = school_host
         self.school_id = school_id
         self.my_app_edition = app_edition
+        self.my_sys_edition = str(sys_edition or "")
         self.md5key = md5key
         self.platform = platform
+        self.last_http_status = None
         
         self.public_key_bytes = b64decode(public_key)
         self.private_key_bytes = b64decode(private_key)
@@ -121,6 +130,22 @@ class YunCore:
         m.update(sb.encode("utf-8"))
         return m.hexdigest()
 
+    def _session_key(self):
+        return make_session_key(self.my_host, self.school_id, self.my_device_id or self.my_uuid)
+
+    def _build_headers(self, utc: str, sign: str) -> dict[str, str]:
+        return build_yun_headers(
+            token=self.my_token,
+            device_id=self.my_device_id or self.my_uuid,
+            device_name=self.my_device_name,
+            version=self.my_app_edition,
+            sys_version=getattr(self, "my_sys_edition", ""),
+            platform=self.platform,
+            uuid=self.my_uuid,
+            utc=str(utc),
+            sign=sign,
+        )
+
     @staticmethod
     async def get_global_schools(app_edition=None, cipherkey=None, cipherkeyencrypted=None, md5key=None):
         from core.version import get_latest_app_version
@@ -131,16 +156,16 @@ class YunCore:
             "platform": "android",
             "isApp": "app",
             "Content-Type": "application/json",
-            "User-Agent": "okhttp/3.12.0"
         }
         try:
-            async with httpx.AsyncClient() as client:
+            session_key = make_session_key("https://sports.aiyyd.com:9011", "global", "schools")
+            async with yun_async_client(session_key) as client:
                 req = await client.post(url=url, content="", headers=headers, timeout=10)
             if req.status_code == 200:
                 infojson = req.json()
                 if isinstance(infojson, dict) and infojson.get('code') == 200:
                     return True, infojson.get('data', [])
-            return False, f"Failed to get schools (HTTP {req.status_code})"
+            return False, f"Failed to get schools ({format_http_error_detail(req.status_code, req.text, url)})"
         except Exception as e:
             return False, str(e)
 
@@ -155,21 +180,7 @@ class YunCore:
         sign = self.getsign(my_utc, self.my_uuid) if gen_sign else self.my_sign
         
         if headers is None:
-            headers = {
-                'token': self.my_token,
-                'isApp': 'app',
-                'deviceId': self.my_device_id,
-                'deviceName': self.my_device_name,
-                'version': self.my_app_edition,
-                'platform': 'android',
-                'Content-Type': 'application/json; charset=utf-8',
-                'Connection': 'Keep-Alive',
-                'Accept-Encoding': 'gzip',
-                'User-Agent': 'okhttp/4.9.1',
-                'utc': my_utc,
-                'uuid': self.my_uuid,
-                'sign': sign
-            }
+            headers = self._build_headers(my_utc, sign)
             
         sm4_key = self.default_key if self.default_key and self.default_key.strip() else self.generate_sm4()
         
@@ -178,8 +189,9 @@ class YunCore:
             "content": self.encrypt_sm4(data, b64decode(sm4_key), isBytes=isBytes)
         }
         
-        async with httpx.AsyncClient() as client:
+        async with yun_async_client(self._session_key()) as client:
             req = await client.post(url=url, content=json.dumps(data_json), headers=headers, timeout=15)
+        self.last_http_status = req.status_code
         if require_http_success:
             req.raise_for_status()
         try:
@@ -295,18 +307,94 @@ class YunCore:
         return qualified_ids - conflicting_ids, pending or bool(conflicting_ids)
 
     @staticmethod
+    def _nonnegative_run_count(value) -> int | None:
+        if isinstance(value, str):
+            value = value.strip()
+            if len(value) > 16 or re.fullmatch(r"[0-9]+", value) is None:
+                return None
+            value = int(value)
+        return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
+
+    @staticmethod
+    def record_effective_runs(record: dict) -> int | None:
+        """读取单条记录计入的有效次数，缺少判定字段时返回 None。"""
+        if not isinstance(record, dict):
+            return None
+        if "effectiveNum" not in record:
+            return 0 if YunCore.record_qualification(record) == "unqualified" else None
+        value = record["effectiveNum"]
+        return 0 if value is None else YunCore._nonnegative_run_count(value)
+
+    @staticmethod
+    def effective_term_records(
+        records: Optional[List[dict]], *, official_total: int | None = None,
+    ) -> list[tuple[dict, int]] | None:
+        """按云端记录 ID 去重，用已核实的总数判断是否还有漏计次数。"""
+        if not isinstance(records, list):
+            return None
+        seen = {}
+        result = []
+        for record in records:
+            count = YunCore.record_effective_runs(record)
+            if count is None and (not isinstance(record, dict) or "effectiveNum" in record):
+                return None
+            record_id = YunCore.run_record_id(record)
+            if record_id in seen:
+                index = seen[record_id]
+                previous_count = result[index][1]
+                if previous_count is None:
+                    result[index] = (record, count)
+                elif count is not None and previous_count != count:
+                    return None
+                continue
+            if record_id is not None:
+                seen[record_id] = len(result)
+            result.append((record, count))
+
+        if any(count is None for _, count in result):
+            known_total = sum(count for _, count in result if count is not None)
+            if known_total != official_total:
+                return None
+        return [(record, count or 0) for record, count in result]
+
+    @staticmethod
     def summarize_term_runs(records: Optional[List[dict]]) -> dict:
-        """统计云端学期记录总数和已确认合格的次数。"""
+        """统计云端学期记录总数、合格记录数和计入的有效次数。"""
+        effective_records = YunCore.effective_term_records(records)
         records = records if isinstance(records, list) else []
         return {
             "total_runs": len(records),
             "raw_qualified_runs": sum(YunCore.is_run_record_qualified(record) for record in records),
+            "effective_runs": sum(count for _, count in effective_records) if effective_records is not None else None,
         }
+
+    async def get_current_effective_runs(self) -> int | None:
+        """读取官方首页显示的当前有效次数。"""
+        try:
+            response = await self.default_post("/run/getHomeRunInfo", "", require_http_success=True)
+            payload = json.loads(response)
+        except httpx.HTTPStatusError as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "读取官方有效次数失败: %s",
+                format_http_error_detail(exc.response.status_code, exc.response.text, str(exc.request.url)),
+            )
+            return None
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+        data = payload.get("data") if isinstance(payload, dict) and payload.get("code") == 200 else None
+        return self._nonnegative_run_count(data.get("qualifiedCount")) if isinstance(data, dict) else None
 
     async def init_run_info(self):
         try:
             resp = await self.default_post("/run/getHomeRunInfo", "")
-            data = json.loads(resp)
+            try:
+                data = json.loads(resp)
+            except Exception:
+                status = getattr(self, "last_http_status", None)
+                if status not in (None, 200):
+                    return False, format_http_error_detail(status, resp)
+                raise
             if data.get('code') != 200:
                 print(f"Error fetching home run info: {data}")
                 return False, data.get('msg', 'Unknown Error')
@@ -339,7 +427,10 @@ class YunCore:
         try:
             j = json.loads(resp)
         except Exception as e:
-            return False, f"Failed to parse /run/start response: {resp}"
+            status = getattr(self, "last_http_status", None)
+            if status not in (None, 200):
+                return False, format_http_error_detail(status, resp)
+            return False, f"Failed to parse /run/start response: {resp[:200]}"
 
         if j.get('code') == 200:
             try:
@@ -467,6 +558,8 @@ class YunCore:
 
             filtered_terms.sort(key=get_term_order_key, reverse=True)
             return True, filtered_terms
+        except httpx.HTTPStatusError as exc:
+            return False, format_http_error_detail(exc.response.status_code, exc.response.text, str(exc.request.url))
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -495,6 +588,8 @@ class YunCore:
                 "/run/crsReocordInfoList", json.dumps({"tableName": term_value}), require_http_success=True,
             )
             run_list = json.loads(run_list_resp)
+        except httpx.HTTPStatusError as exc:
+            return False, format_http_error_detail(exc.response.status_code, exc.response.text, str(exc.request.url))
         except Exception as e:
             return False, str(e)
 
@@ -607,21 +702,7 @@ class YunCore:
             payload = json.dumps({"id": run_id, "tableName": table_name})
             
             my_utc = str(int(time.time()))
-            headers = {
-                'token': self.my_token,
-                'isApp': 'app',
-                'deviceId': self.my_device_id,
-                'deviceName': self.my_device_name,
-                'version': self.my_app_edition,
-                'platform': 'android',
-                'Content-Type': 'application/json; charset=utf-8',
-                'Connection': 'Keep-Alive',
-                'Accept-Encoding': 'gzip',
-                'User-Agent': 'okhttp/4.9.1',
-                'utc': my_utc,
-                'uuid': self.my_uuid,
-                'sign': self.getsign(my_utc, self.my_uuid)
-            }
+            headers = self._build_headers(my_utc, self.getsign(my_utc, self.my_uuid))
             
             sm4_key = self.generate_sm4()
             data_json = {
@@ -630,7 +711,7 @@ class YunCore:
             }
             
             url = self.my_host + "/run/crsReocordInfo"
-            async with httpx.AsyncClient() as client:
+            async with yun_async_client(self._session_key()) as client:
                 req = await client.post(url=url, content=json.dumps(data_json), headers=headers, timeout=15)
             req.raise_for_status()
             
@@ -639,5 +720,7 @@ class YunCore:
             text = gzip.decompress(decrypted_bytes).decode('utf-8')
             
             return True, json.loads(text)
+        except httpx.HTTPStatusError as exc:
+            return False, format_http_error_detail(exc.response.status_code, exc.response.text, str(exc.request.url))
         except Exception as e:
             return False, str(e)

@@ -26,6 +26,7 @@ def runner(tmp_path, monkeypatch):
     now = SHANGHAI_TZ.localize(datetime(2026, 11, 24, 6, 45))
     scenario = SimpleNamespace(
         now=now, history=(True, []), reads=[], starts=0, remote_id=None, timeout=False, start_time=None,
+        effective_total=0,
     )
 
     class Cloud(YunCore):
@@ -38,6 +39,9 @@ def runner(tmp_path, monkeypatch):
         async def get_automatic_run_history(self, day, *, terms=None):
             scenario.reads.append(day)
             return scenario.history
+
+        async def get_current_effective_runs(self):
+            return scenario.effective_total
 
         async def start_run(self):
             scenario.starts += 1
@@ -179,7 +183,7 @@ def test_cloud_start_after_midnight_holds_original_slot_without_continuing(runne
 def test_due_task_waits_for_later_task_with_larger_deficit(runner, monkeypatch):
     jobs = []
     monkeypatch.setattr(tasks.scheduler, "add_job", lambda *args, **kwargs: jobs.append((args, kwargs)))
-    runner.history = (True, [{"id": "previous", "startTime": "2026-11-23 06:45:00", "qualified": True}])
+    runner.history = (True, [{"id": "previous", "startTime": "2026-11-23 06:45:00", "qualified": True, "effectiveNum": 1}])
 
     tasks.scan_and_run_schedules()
     (callback,), scheduled = jobs.pop()
@@ -212,7 +216,7 @@ def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, mon
 
     jobs = []
     monkeypatch.setattr(tasks.scheduler, "add_job", lambda *args, **kwargs: jobs.append((args, kwargs)))
-    runner.history = (True, [{"id": "earlier", "startTime": "2026-11-23 12:01:00", "qualified": 1}])
+    runner.history = (True, [{"id": "earlier", "startTime": "2026-11-23 12:01:00", "qualified": 1, "effectiveNum": 1}])
     tasks.scan_and_run_schedules()
     (callback,), scheduled = jobs.pop()
     asyncio.run(callback(*scheduled["args"]))
@@ -230,12 +234,12 @@ def test_custom_task_waits_for_its_other_trigger_with_larger_deficit(runner, mon
     asyncio.run(callback(*scheduled["args"], **scheduled["kwargs"]))
     assert runner.starts == 1
 
-    tasks.add_log(runner.user_id, "Success", "first period met", runner.first_id, term_qualified_minutes={"06:45": 2})
+    tasks.add_log(runner.user_id, "Success", "first period met", runner.first_id, term_effective_minutes={"06:45": 2})
     with runner.sessions() as db:
         assert db.get(models.Schedule, runner.first_id).is_active
     tasks.add_log(
         runner.user_id, "Success", "all periods met", runner.first_id,
-        term_qualified_minutes={"06:45": 2, "12:15": 5},
+        term_effective_minutes={"06:45": 2, "12:15": 5},
     )
     with runner.sessions() as db:
         assert db.get(models.Schedule, runner.first_id).last_run_status == "已达标"

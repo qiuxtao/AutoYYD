@@ -44,8 +44,10 @@ class User(Base):
 
     # 学期跑次统计缓存
     current_qualified_runs = Column(Integer, default=0) # 当前学期云端合格跑次
+    current_effective_runs = Column(Integer, nullable=True)  # 当前学期有效跑次，NULL 表示未同步
     current_total_runs = Column(Integer, default=0)     # 当前学期总跑次
     term_qualified_minutes = Column(JSON(none_as_null=True), nullable=True)  # 合格记录按 HH:MM 缓存，NULL 表示未同步
+    term_effective_minutes = Column(JSON(none_as_null=True), nullable=True)  # 有效记录按 HH:MM 缓存，NULL 表示未同步
     current_term_name = Column(String, default="")      # 当前学期名称
     term_runs_updated_at = Column(DateTime, nullable=True) # 上次同步时间
     term_sync_status = Column(String, default="success")   # 同步状态: success / failed / pending

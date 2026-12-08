@@ -48,17 +48,6 @@
                         run.recodePace = runDetail.recodePace || 0;
                         run.recodeCadence = runDetail.recodeCadence || runDetail.cadence || runDetail.runSteps || 0;
 
-                        // Robust check for qualification (handle 1, "1", true, etc.)
-                        const q = runDetail.qualified;
-                        const iq = runDetail.isQualified;
-                        const qs = runDetail.qualifiedStatus;
-
-                        const isOk = (q == 1 || q == "1" || q === true ||
-                            iq == 1 || iq == "1" || iq === true ||
-                            qs == 1 || qs == "1" || qs === "合格");
-
-                        run.qualified = isOk ? 1 : 0;
-
                         let durDisplay = Math.floor(run.duration / 60) + "分" + (run.duration % 60) + "秒";
                         let paceDisplay = "-";
                         if (run.recodePace > 0) {
@@ -84,13 +73,13 @@
                         if (durTd) durTd.innerHTML = durDisplay;
                         if (paceTd) paceTd.innerHTML = paceDisplay;
                         if (cadenceTd) cadenceTd.innerHTML = cadenceDisplay;
-                        if (statusSpan) {
-                            if (isOk) {
-                                statusSpan.className = 'badge badge-success';
-                                statusSpan.innerText = '合格';
-                            } else {
-                                statusSpan.className = 'badge badge-error';
-                                statusSpan.innerText = '未合格';
+                        if (run.qualification_state === 'pending' &&
+                            ['qualified', 'unqualified'].includes(runDetail.qualification_state)) {
+                            run.qualification_state = runDetail.qualification_state;
+                            if (statusSpan) {
+                                const status = getCloudHistoryStatus(run);
+                                statusSpan.className = `badge ${status.badge}`;
+                                statusSpan.innerText = status.text;
                             }
                         }
                     }

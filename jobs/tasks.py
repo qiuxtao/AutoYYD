@@ -15,13 +15,15 @@ from web.database import SessionLocal
 from web import models
 from web.models import Schedule, User, RunLog, SystemConfig, UserFace, get_or_create_system_config
 from core.auth import AuthManager
-from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
+from core.task_periods import (
+    TaskPeriod, effective_minute_counts, effective_period_counts, parse_task_periods, qualified_minute_counts,
+)
 from core.yun import BEIJING_TIMEZONE, YunCore
 from jobs.automatic_schedules import (
     AutomaticStart,
     account_schedules,
     reconcile_automatic_day,
-    schedule_needs_history,
+    schedule_progress_sources,
     schedule_slot_at,
     select_automatic_schedule,
 )
@@ -49,6 +51,100 @@ scheduler = AsyncIOScheduler(timezone=pytz.timezone('Asia/Shanghai'))
 # 全局正在执行的任务运行态: schedule_id -> dict
 ACTIVE_RUNNING_TASKS = {}
 _AUTOMATIC_SCHEDULE_STATUSES = {}
+_CHECK_ALERT_COOLDOWN: dict[tuple, float] = {}
+_CHECK_ALERT_TTL_SECONDS = 300.0
+
+
+def _resolve_notify_target(user) -> tuple[str | None, str | None]:
+    if not user:
+        return None, None
+    target_qq = user.qq_number
+    target_notify_type = user.qq_notify_type
+    if user.push_group_id and user.push_group:
+        target_qq = user.push_group.qq_number
+        target_notify_type = user.push_group.qq_notify_type
+    return target_qq, target_notify_type
+
+
+def _format_cloud_check_error(exc_or_msg) -> str:
+    if isinstance(exc_or_msg, BaseException):
+        detail = str(exc_or_msg).strip()
+        if not detail:
+            return type(exc_or_msg).__name__
+        if type(exc_or_msg) is Exception:
+            return detail[:240]
+        return f"{type(exc_or_msg).__name__}: {detail}"[:240]
+    text = str(exc_or_msg or "").strip()
+    return text[:240] if text else "未知异常"
+
+
+def _is_shared_gateway_error(reason: str) -> bool:
+    lower = (reason or "").lower()
+    keywords = ("405", "waf", "拦截", "阻断", "超时", "timeout", "connect", "http 5", "网络")
+    return any(key in lower for key in keywords)
+
+
+def _should_send_check_alert(
+    target_qq: str | None,
+    target_notify_type: str | None,
+    reason: str,
+    account: tuple[str, str] | None = None,
+    *,
+    now_mono: float | None = None,
+) -> bool:
+    if not target_qq:
+        return False
+    now_ts = time.monotonic() if now_mono is None else now_mono
+    fingerprint = " ".join((reason or "").split())[:60]
+    is_shared = _is_shared_gateway_error(reason)
+    if is_shared:
+        key = (target_notify_type or "", target_qq, "gateway", fingerprint)
+    else:
+        key = (target_notify_type or "", target_qq, "account", account or (), fingerprint)
+
+    last_sent = _CHECK_ALERT_COOLDOWN.get(key)
+    if last_sent is not None and (now_ts - last_sent) < _CHECK_ALERT_TTL_SECONDS:
+        return False
+    if len(_CHECK_ALERT_COOLDOWN) >= 256:
+        expired = [k for k, ts in _CHECK_ALERT_COOLDOWN.items() if (now_ts - ts) >= _CHECK_ALERT_TTL_SECONDS]
+        for k in expired:
+            _CHECK_ALERT_COOLDOWN.pop(k, None)
+    _CHECK_ALERT_COOLDOWN[key] = now_ts
+    return True
+
+
+async def _record_automatic_check_failure(
+    user_id: int,
+    schedule_id: int,
+    username: str,
+    target_qq: str | None,
+    target_notify_type: str | None,
+    reason: str,
+    *,
+    account: tuple[str, str] | None = None,
+    write_run_log: bool = True,
+) -> str:
+    error_msg = f"云端状态检查失败，已暂缓自动起跑: {reason}"
+    logger.warning(f"检查自动计划 #{schedule_id} ({username}) 的云端状态失败: {reason}")
+    if write_run_log:
+        now_str = datetime.datetime.now().strftime('%H:%M:%S')
+        steps = [
+            {"id": 1, "time": now_str, "level": "INFO", "msg": "开始定时检查云端状态与今日额度"},
+            {"id": 2, "time": now_str, "level": "ERROR", "msg": error_msg},
+        ]
+        add_log(user_id, "Failed", error_msg, schedule_id, step_logs=steps)
+
+    if target_qq and _should_send_check_alert(target_qq, target_notify_type, reason, account=account):
+        notify_msg = error_msg
+        if _is_shared_gateway_error(reason) and target_notify_type == "group":
+            notify_msg += "\n（同群其余计划如遇相同拦截，5 分钟内将合并静默，请查看后台日志或检查服务器出口 IP）"
+        try:
+            await asyncio.to_thread(
+                _dispatch_notify_failed, target_qq, target_notify_type, username, notify_msg,
+            )
+        except Exception as notify_exc:
+            logger.warning(f"发送自动计划 #{schedule_id} 告警通知失败: {notify_exc}")
+    return error_msg
 
 
 def automatic_waiting_status(schedule_id: int, business_date: datetime.date) -> str | None:
@@ -67,24 +163,51 @@ def _active_automatic_owners():
     return {state["automatic_owner"] for state in ACTIVE_RUNNING_TASKS.values() if state.get("automatic_owner")}
 
 
-async def _check_automatic_day(core, automatic, limit):
+async def _check_automatic_day_with_reason(core, automatic, limit):
     day = automatic.slot.date()
     if limit:
         with SessionLocal() as db:
             if confirmed_count(db, automatic.account, day) >= limit:
-                return "qualified", None
+                return "qualified", None, None
             claimed = get_day(db, automatic.account, day)
             if claimed and claimed.owner_token in _active_automatic_owners():
-                return "running", None
+                return "running", None, None
 
     success, records = await core.get_automatic_run_history(day)
     if not success or not isinstance(records, list):
-        return "pending", None
+        reason = (records.strip() if isinstance(records, str) and records.strip() else "云端跑步记录读取失败或格式无效")
+        return "pending", None, reason
     state = "clear"
     if limit:
         with SessionLocal() as db:
             state = reconcile_automatic_day(db, automatic.account, day, records, _active_automatic_owners(), limit=limit)
+    return state, records, None
+
+
+async def _check_automatic_day(core, automatic, limit):
+    state, records, _ = await _check_automatic_day_with_reason(core, automatic, limit)
     return state, records
+
+
+async def _automatic_progress_with_reason(core, automatic, limit, needs_history, needs_total):
+    state, records, error_reason = "clear", None, None
+    if limit or needs_history:
+        state, records, error_reason = await _check_automatic_day_with_reason(core, automatic, limit)
+        if not limit and state == "pending":
+            state = "clear"
+            error_reason = None
+    if state != "clear":
+        return state, records, None, error_reason
+    needs_total = needs_total or (needs_history and records is not None and effective_minute_counts(records) is None)
+    total = await core.get_current_effective_runs() if needs_total else None
+    return state, records, total, None
+
+
+async def _automatic_progress(core, automatic, limit, needs_history, needs_total):
+    state, records, total, _ = await _automatic_progress_with_reason(
+        core, automatic, limit, needs_history, needs_total,
+    )
+    return state, records, total
 
 
 async def _login_run_user(user, config, app_edition, utc):
@@ -180,12 +303,12 @@ def add_log(
     status: str, 
     message: str, 
     sched_id: int = None, 
-    current_qualified_runs: int = None,
+    current_effective_runs: int | None = None,
     step_logs: list = None,
     mileage: float = None,
     duration: float = None,
     route_name: str = None,
-    term_qualified_minutes: dict[str, int] | None = None,
+    term_effective_minutes: dict[str, int] | None = None,
 ):
     db = SessionLocal()
     try:
@@ -219,14 +342,15 @@ def add_log(
                 target_count = getattr(sched, 'target_run_count', 0) or 0
                 if status == "Success" and sched.custom_periods:
                     periods = parse_task_periods(sched.custom_periods)
-                    if term_qualified_minutes is not None and periods and all(
-                        period.target > 0 and count >= period.target
-                        for period, count in zip(periods, period_counts(periods, term_qualified_minutes))
+                    counts = effective_period_counts(periods, term_effective_minutes, current_effective_runs)
+                    if periods and all(
+                        period.target > 0 and count is not None and count >= period.target
+                        for period, count in zip(periods, counts)
                     ):
                         sched.is_active = False
                         sched.last_run_status = "已达标"
-                elif status == "Success" and target_count > 0 and current_qualified_runs is not None:
-                    if current_qualified_runs >= target_count:
+                elif status == "Success" and target_count > 0 and current_effective_runs is not None:
+                    if current_effective_runs >= target_count:
                         sched.is_active = False
                         sched.last_run_status = "已达标"
         db.commit()
@@ -326,11 +450,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
             logger.error("SystemConfig not found in database.")
             return
 
-        target_qq = user.qq_number
-        target_notify_type = user.qq_notify_type
-        if user.push_group_id and user.push_group:
-            target_qq = user.push_group.qq_number
-            target_notify_type = user.push_group.qq_notify_type
+        target_qq, target_notify_type = _resolve_notify_target(user)
         
         # 提取公共APP参数
         school_host = getattr(user, "school_host", "")
@@ -409,6 +529,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         yun_username_val = user.yun_username
         device_id_val = user.device_id
         device_name_val = user.device_name
+        sys_edition_val = user.sys_edition
         uuid_val = user.uuid
         yun_token_val = user.yun_token
         route_type_val = sched.route_type
@@ -430,7 +551,7 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         core = YunCore(
             yun_token_val, device_id_val, device_name_val, uuid_val, "", utc, 
             school_host, school_id, app_edition, md5key, platform,
-            public_key, private_key, cipherkey, cipherkeyencrypted, run_config
+            public_key, private_key, cipherkey, cipherkeyencrypted, run_config, sys_edition_val
         )
         
         await log_step("正在向云运动服务端请求初始化运动参数...", "INFO")
@@ -463,7 +584,18 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
         if automatic:
             await log_step("正在核对账号今日自动调度额度", "INFO")
             if not await _reserve_automatic_start(core, automatic, user_id, schedule_id, task_state):
-                await log_step("本次自动计划未获准起跑", "INFO")
+                reserve_error = task_state.get("reserve_error")
+                if reserve_error:
+                    error_msg = f"云端状态复核失败，已取消自动起跑: {reserve_error}"
+                    logger.warning(f"[{username_val}] 跑步任务结束: 失败 ({error_msg})")
+                    await log_step(error_msg, "ERROR")
+                    add_log(user_id_val, "Failed", error_msg, sched_id_val, step_logs=steps_collected)
+                    if target_qq and _should_send_check_alert(target_qq, target_notify_type, reserve_error, account=run_account):
+                        await asyncio.to_thread(
+                            _dispatch_notify_failed, target_qq, target_notify_type, username_val, error_msg,
+                        )
+                else:
+                    await log_step("本次自动计划未获准起跑", "INFO")
                 return
         else:
             await log_step("正在向服务器申请创建跑步记录 (start_run)...", "INFO")
@@ -701,14 +833,17 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                 # 系统日志只记录最干净的一条成功摘要
                 logger.info(f"[{username_val}] 跑步任务结束: 成功 (时段: {period_tag}, 模式: {route_type_val}, 里程: {mileage:.2f}km, 耗时: {duration:.1f}分钟)")
                 
-                qualified_runs = None
+                effective_runs = await core.get_current_effective_runs()
+                effective_minutes = None
+                summary = None
                 qualified_minutes = None
-                progress_text = ""
+                term_name = ""
                 try:
                     t_success, terms = await core.get_terms()
                     if t_success and terms:
                         quota_term = YunCore.find_automatic_term(terms, automatic.slot.date()) if owner else None
-                        curr_term_obj = quota_term or YunCore.get_current_term_info(terms)
+                        verified_term = YunCore.find_automatic_term(terms, business_now().date())
+                        curr_term_obj = quota_term or verified_term or YunCore.get_current_term_info(terms)
                         current_term = curr_term_obj['value']
                         if quota_term:
                             h_success, h_data = await core.get_automatic_run_history(automatic.slot.date(), terms=terms)
@@ -722,34 +857,42 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                                         _active_automatic_owners() - {owner},
                                         limit=account_daily_limit(db, automatic.account) or 1,
                                     )
-                            summary = YunCore.summarize_term_runs(h_data)
-                            total_runs = summary["total_runs"]
-                            qualified_runs = summary["raw_qualified_runs"]
-                            qualified_minutes = qualified_minute_counts(h_data)
-                            if custom_periods:
-                                progress_text = "\n".join(
-                                    f"{period.name} 合格 {count}/{period.target} 次" if period.target else
-                                    f"{period.name} 合格 {count} 次"
-                                    for period, count in zip(custom_periods, period_counts(custom_periods, qualified_minutes))
-                                )
-                            else:
-                                progress_text = f"本学期合格 {qualified_runs} 次（总计 {total_runs} 次）"
-                            await log_step("当前学期统计：" + " | ".join(progress_text.splitlines()), "SUCCESS")
-                            # 持久化更新用户学期跑次缓存
-                            try:
-                                with SessionLocal() as db_u:
-                                    u_obj = db_u.get(User, user_id_val)
-                                    if u_obj and account_key(u_obj) == run_account:
-                                        u_obj.current_qualified_runs = qualified_runs
-                                        u_obj.current_total_runs = total_runs
-                                        u_obj.current_term_name = curr_term_obj.get('key', current_term)
-                                        u_obj.term_qualified_minutes = qualified_minutes
-                                        u_obj.term_runs_updated_at = datetime.datetime.now()
-                                        db_u.commit()
-                            except Exception:
-                                pass
-                except Exception as e:
-                    pass
+                            if not quota_term or quota_term == verified_term:
+                                summary = YunCore.summarize_term_runs(h_data)
+                                term_name = curr_term_obj.get('key', current_term)
+                                qualified_minutes = qualified_minute_counts(h_data)
+                            if verified_term and verified_term == curr_term_obj:
+                                effective_minutes = effective_minute_counts(h_data, official_total=effective_runs)
+                except Exception as exc:
+                    logger.warning(f"[{username_val}] 读取学期历史失败: {type(exc).__name__}")
+
+                try:
+                    with SessionLocal() as db_u:
+                        u_obj = db_u.get(User, user_id_val)
+                        if u_obj and account_key(u_obj) == run_account:
+                            u_obj.current_effective_runs = effective_runs
+                            u_obj.term_effective_minutes = effective_minutes
+                            if summary is not None:
+                                u_obj.current_qualified_runs = summary["raw_qualified_runs"]
+                                u_obj.current_total_runs = summary["total_runs"]
+                                u_obj.current_term_name = term_name
+                                u_obj.term_qualified_minutes = qualified_minutes
+                                u_obj.term_runs_updated_at = datetime.datetime.now()
+                            db_u.commit()
+                except Exception as exc:
+                    logger.warning(f"[{username_val}] 保存学期进度失败: {type(exc).__name__}")
+
+                progress_text = f"本学期官方有效 {effective_runs} 次" if effective_runs is not None else "本学期有效次数待确认"
+                if custom_periods:
+                    counts = effective_period_counts(custom_periods, effective_minutes, effective_runs)
+                    window_progress = [
+                        f"{period.name} 有效次数待确认" if count is None else
+                        f"{period.name} 有效 {count}/{period.target} 次" if period.target else
+                        f"{period.name} 有效 {count} 次"
+                        for period, count in zip(custom_periods, counts)
+                    ]
+                    progress_text = "\n".join([progress_text, *window_progress])
+                await log_step("当前学期统计：" + " | ".join(progress_text.splitlines()), "SUCCESS")
 
                 full_log_msg = f"任务时段: {period_tag}\n选用路线: {route_filename}\n人脸核验: {face_verify_info}\n开始时间: {start_run_time_str}\n结束时间: {end_run_time_str}\n结算数据: {res}"
                 stats_msg = "\n".join(filter(None, (
@@ -760,12 +903,12 @@ async def _run_job(user_id, schedule_id, automatic, task_state, log_step):
                 await log_step("任务圆满完成！", "SUCCESS")
                 add_log(
                     user_id_val, "Success", full_log_msg, sched_id_val, 
-                    current_qualified_runs=qualified_runs,
+                    current_effective_runs=effective_runs,
                     step_logs=steps_collected,
                     mileage=mileage,
                     duration=duration,
                     route_name=route_filename,
-                    term_qualified_minutes=qualified_minutes,
+                    term_effective_minutes=effective_minutes,
                 )
                 if target_qq:
                     _dispatch_notify_success(target_qq, target_notify_type, username_val, mileage, duration, stats_msg, face_info=face_verify_info)
@@ -801,19 +944,29 @@ def _open_automatic_slot(schedule, user, automatic, now):
 
 async def _reserve_automatic_start(core, automatic, user_id, schedule_id, task_state):
     day = automatic.slot.date()
+    task_state.pop("reserve_error", None)
     with SessionLocal() as db:
         limit = account_daily_limit(db, automatic.account)
         schedule = db.get(Schedule, schedule_id)
         if schedule is None:
             return False
-        needs_history = limit > 0 or schedule_needs_history(schedule, automatic.slot)
+        schedules = account_schedules(db, automatic.account) if limit else [schedule]
+        needs_history, needs_total = schedule_progress_sources(schedules, automatic.slot)
 
-    records = []
-    if needs_history:
-        state, records = await _check_automatic_day(core, automatic, limit)
-        if state != "clear":
-            _set_automatic_status(schedule_id, day, "pending" if state == "pending" else None)
-            return False
+    try:
+        state, records, total, error_reason = await _automatic_progress_with_reason(
+            core, automatic, limit, needs_history, needs_total,
+        )
+    except Exception as exc:
+        task_state["reserve_error"] = _format_cloud_check_error(exc)
+        _set_automatic_status(schedule_id, day, "pending")
+        return False
+
+    if state != "clear":
+        if state == "pending" and error_reason:
+            task_state["reserve_error"] = error_reason
+        _set_automatic_status(schedule_id, day, "pending" if state == "pending" else None)
+        return False
 
     owner = None
     with SessionLocal() as db:
@@ -826,12 +979,14 @@ async def _reserve_automatic_start(core, automatic, user_id, schedule_id, task_s
             return False
 
         current_limit = account_daily_limit(db, automatic.account)
-        if current_limit != limit or (not needs_history and schedule_needs_history(schedule, automatic.slot)):
+        if current_limit != limit:
             return False
         schedules = account_schedules(db, automatic.account) if limit else [schedule]
-        selected = select_automatic_schedule(schedules, records, automatic.slot, now)
+        selected, pending = select_automatic_schedule(schedules, records, automatic.slot, now, current_effective_runs=total)
         if selected is None or selected.schedule.id != schedule_id or selected.time != automatic.slot:
-            if selected and selected.time > now:
+            if schedule_id in pending:
+                _set_automatic_status(schedule_id, day, "effective_pending")
+            elif selected and selected.time > now:
                 _set_automatic_status(schedule_id, day, "waiting", expires=selected.time + datetime.timedelta(minutes=5))
             return False
         if limit:
@@ -839,8 +994,10 @@ async def _reserve_automatic_start(core, automatic, user_id, schedule_id, task_s
 
     if owner:
         task_state["automatic_owner"] = owner
+    if limit == 0 or owner is not None:
         _set_automatic_status(schedule_id, day, None)
-    return limit == 0 or owner is not None
+        return True
+    return False
 
 
 async def _automatic_history_client(user_id, account):
@@ -858,6 +1015,7 @@ async def _automatic_history_client(user_id, account):
             token, user.device_id, user.device_name, user.uuid, "", utc,
             user.school_host, user.school_id, app_edition, config.yun_md5key, config.yun_platform,
             config.yun_public_key, config.yun_private_key, config.yun_cipherkey, config.yun_cipherkey_encrypted, {},
+            user.sys_edition,
         )
 
 
@@ -865,6 +1023,9 @@ async def evaluate_automatic_schedules(user_id: int, automatic: AutomaticStart):
     day = automatic.slot.date()
     if business_now().date() != day:
         return
+    username_val = f"User#{user_id}"
+    target_qq = None
+    target_notify_type = None
     with SessionLocal() as db:
         limit = account_daily_limit(db, automatic.account)
         if limit:
@@ -878,29 +1039,49 @@ async def evaluate_automatic_schedules(user_id: int, automatic: AutomaticStart):
         else:
             schedule = db.get(Schedule, automatic.schedule_id)
             schedules = [schedule] if schedule and schedule.user_id == user_id else []
+        user = db.get(User, user_id)
+        if user:
+            username_val = user.username
+            target_qq, target_notify_type = _resolve_notify_target(user)
     due = [schedule for schedule in schedules if schedule_slot_at(schedule, automatic.slot)]
     if not due:
         return
 
-    state, records = "clear", []
-    if limit or any(schedule_needs_history(schedule, automatic.slot) for schedule in schedules):
+    state, records, total = "clear", None, None
+    check_error = None
+    needs_history, needs_total = schedule_progress_sources(schedules, automatic.slot)
+    if limit or needs_history or needs_total:
         try:
             core = await _automatic_history_client(user_id, automatic.account)
             if core is None:
                 return
-            state, records = await _check_automatic_day(core, automatic, limit)
+            state, records, total, error_reason = await _automatic_progress_with_reason(
+                core, automatic, limit, needs_history, needs_total,
+            )
+            if state == "pending" and error_reason:
+                check_error = error_reason
         except Exception as exc:
-            logger.warning(f"检查自动计划 #{due[0].id} 的云端状态失败: {type(exc).__name__}")
-            state, records = "pending", None
+            check_error = _format_cloud_check_error(exc)
+            state = "pending"
+
+    if check_error:
+        await _record_automatic_check_failure(
+            user_id, due[0].id, username_val, target_qq, target_notify_type,
+            check_error, account=automatic.account,
+        )
 
     now = business_now()
-    selected = select_automatic_schedule(schedules, records, automatic.slot, now) if state == "clear" else None
+    selected, pending = (None, set())
+    if state == "clear":
+        selected, pending = select_automatic_schedule(schedules, records, automatic.slot, now, current_effective_runs=total)
     selected_time = selected.time if selected else None
     for schedule in schedules:
         _set_automatic_status(schedule.id, day, None)
     for schedule in due:
         if state == "pending":
             _set_automatic_status(schedule.id, day, "pending")
+        elif schedule.id in pending:
+            _set_automatic_status(schedule.id, day, "effective_pending")
         elif selected_time and selected_time > automatic.slot:
             _set_automatic_status(schedule.id, day, "waiting", expires=selected_time + datetime.timedelta(minutes=5))
         else:

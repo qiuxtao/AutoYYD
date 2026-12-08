@@ -16,8 +16,8 @@ from jobs.daily_quota import SHANGHAI_TZ, account_key, claim_day, get_day, mark_
 from web.models import Base, Schedule, User
 
 
-def selected_schedule(schedules, records, tick, now):
-    slot = select_automatic_schedule(schedules, records, tick, now)
+def selected_schedule(schedules, records, tick, now, *, total=None):
+    slot, _ = select_automatic_schedule(schedules, records, tick, now, current_effective_runs=total)
     return slot.schedule if slot else None
 
 def _beijing(hour, minute, day=24):
@@ -46,7 +46,7 @@ LATER_WINDOW = ("13:00", "14:30")
 def _qualified_history(first, later):
     times = ["09:42"] * first + ["13:12"] * later
     return [
-        {"recordStartTime": f"{DAY - timedelta(days=index)} {time}:00", "qualified": 1}
+        {"recordStartTime": f"{DAY - timedelta(days=index)} {time}:00", "qualified": 1, "effectiveNum": 1}
         for index, time in enumerate(times, start=1)
     ]
 
@@ -128,17 +128,26 @@ def test_configured_goals_above_thirty_are_used_and_ties_follow_time_and_id():
     assert selected_schedule(schedules, _qualified_history(38, 8), tick, tick) is first
 
 
-def test_unrestricted_plan_counts_all_cloud_qualified_records():
-    first = _plan(1, "09:45", FIRST_WINDOW, target=30)
+def test_unrestricted_goal_uses_official_count_and_waits_when_unavailable():
     unrestricted = _plan(2, "09:45", target=33)
     tick = _beijing(9, 45)
-    schedules = [first, unrestricted]
-    records = _qualified_history(31, 0)
-    records.append({"qualified": True})
+    records = _qualified_history(34, 0)
 
-    assert selected_schedule(schedules, records, tick, tick) is unrestricted
-    records.append({"qualified": True})
-    assert selected_schedule(schedules, records, tick, tick) is None
+    assert selected_schedule([unrestricted], records, tick, tick, total=32) is unrestricted
+    assert selected_schedule([unrestricted], records, tick, tick, total=33) is None
+    assert select_automatic_schedule([unrestricted], records, tick, tick) == (None, {2})
+
+
+def test_window_goal_counts_credited_runs_and_waits_on_missing_effective_field():
+    plan = _plan(1, "09:45", FIRST_WINDOW, target=2)
+    tick = _beijing(9, 45)
+    records = _qualified_history(1, 0)
+    records.append({"recordEndTime": f"{DAY} 09:45:00", "qualified": True, "effectiveNum": None})
+    assert selected_schedule([plan], records, tick, tick) is plan
+
+    records[-1].pop("effectiveNum")
+    assert select_automatic_schedule([plan], records, tick, tick) == (None, {1})
+    assert selected_schedule([plan], records, tick, tick, total=1) is plan
 
 
 def test_stale_slot_cannot_execute_after_beijing_midnight():

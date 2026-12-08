@@ -15,9 +15,9 @@
                 <div id="history_term_modern_container" style="display:none;"></div>
                 <input type="hidden" id="historyTermSelect">
                     
-                <div id="termStats" style="display:none; flex-wrap:wrap; gap:6px; align-items:center;">
-                    <span class="badge badge-info" style="margin:0; font-size:10px; padding:2px 6px;">总计 <span id="termTotalRuns">0</span> 次</span>
-                    <span class="badge badge-success" style="margin:0; font-size:10px; padding:2px 6px;">合格 <span id="termQualifiedCount" style="font-weight:bold;">0</span> 次</span>
+                <div id="termStats" style="display:none;">
+                    <span class="badge badge-info history-stat">总计 <span id="termTotalRuns">0</span> 次</span>
+                    <span class="badge badge-info history-stat">有效 <span id="termEffectiveCount">待确认</span> <span id="termEffectiveUnit" hidden>次</span></span>
                 </div>
                 
                 <button type="button" id="historyHeaderCloseBtn" onclick="closeModal('historyModal')">

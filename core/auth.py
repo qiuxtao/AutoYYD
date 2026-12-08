@@ -1,9 +1,15 @@
 import time
-import httpx
 import json
 import hashlib
 from base64 import b64encode, b64decode
 from gmssl.sm4 import CryptSM4, SM4_ENCRYPT, SM4_DECRYPT
+
+from core.http_client import (
+    build_yun_headers,
+    format_http_error_detail,
+    make_session_key,
+    yun_async_client,
+)
 
 class AuthManager:
     """
@@ -48,30 +54,28 @@ class AuthManager:
         sign_data = f'platform=android&utc={utc}&uuid={uuid}&appsecret={self.md5key}'
         sign = self.md5_encryption(sign_data)
         url = "http://sports.aiyyd.com:9001/api/app/schoolList"
-        
-        headers = {
-            "isApp": "app",
-            "deviceId": uuid,
-            "deviceName": "Xiaomi",
-            "version": self.app_edition,
-            "platform": "android",
-            "uuid": uuid,
-            "utc": utc,
-            "sign": sign,
-            "Content-Type": "application/json; charset=utf-8",
-            "Content-Length": "217",
-            "Connection": "Keep-Alive",
-            "Accept-Encoding": "gzip",
-            "User-Agent": "okhttp/3.12.0"
-        }
-        
+        device_id = self.device_id or uuid
+
+        headers = build_yun_headers(
+            token="",
+            device_id=device_id,
+            device_name=self.device_name or "Xiaomi",
+            version=self.app_edition,
+            sys_version=self.sys_edition,
+            platform="android",
+            uuid=uuid,
+            utc=utc,
+            sign=sign,
+        )
+
         data_json = {
             "cipherKey": self.CipherKeyEncrypted,
             "content": self.encrypt_sm4("", b64decode(self.default_key), isBytes=False)
         }
-        
+
         try:
-            async with httpx.AsyncClient() as client:
+            session_key = make_session_key("http://sports.aiyyd.com:9001", "global", device_id)
+            async with yun_async_client(session_key) as client:
                 res = await client.post(url, headers=headers, json=data_json, timeout=10)
             result = res.text
             DecryptedData = json.loads(self.decrypt_sm4(result, b64decode(self.default_key)).decode())
@@ -80,7 +84,7 @@ class AuthManager:
                 if school['name'] == school_name:
                     return school['host'], school['id']
             return None, None
-        except Exception as e:
+        except Exception:
             return None, None
 
     async def login(self, username, password, school_id, school_host, school_login_url, uuid, utc):
@@ -89,38 +93,41 @@ class AuthManager:
         school_login_url usually falls back to 'appLogin'
         Returns a dict with token and updated information on success, or raises Exception on failure.
         """
-        encryptData = f'{{"password":"{password}","schoolId":"{school_id}","userName":"{username}","type":"1"}}'
-        
+        encryptData = json.dumps(
+            {"password": password, "schoolId": str(school_id), "userName": username, "type": "1"},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
         sign_data = f'platform={self.platform}&utc={utc}&uuid={uuid}&appsecret={self.md5key}'
         sign = self.md5_encryption(sign_data)
         content = self.encrypt_sm4(encryptData, b64decode(self.default_key), isBytes=False)
-        
-        headers = {
-            "token": "",
-            "isApp": "app",
-            "deviceId": uuid,
-            "deviceName": self.device_name,
-            "version": self.app_edition,
-            "platform": self.platform,
-            "uuid": uuid,
-            "utc": str(utc),
-            "sign": sign,
-            "Content-Type": "application/json; charset=utf-8",
-            "Accept-Encoding": "gzip",
-            "User-Agent": "okhttp/3.12.0"
-        }
-        
+        device_id = self.device_id or uuid
+
+        headers = build_yun_headers(
+            token="",
+            device_id=device_id,
+            device_name=self.device_name,
+            version=self.app_edition,
+            sys_version=self.sys_edition,
+            platform=self.platform,
+            uuid=uuid,
+            utc=str(utc),
+            sign=sign,
+        )
+
         data = {
             "cipherKey": self.CipherKeyEncrypted,
             "content": content
         }
-        
+
         url = f"{school_host}/login/{school_login_url}"
-        
-        async with httpx.AsyncClient() as client:
+        session_key = make_session_key(school_host, school_id, device_id)
+
+        async with yun_async_client(session_key) as client:
             response = await client.post(url, headers=headers, json=data, timeout=10)
         result = response.text
-        
+
         try:
             if "{" in result and result.strip().startswith("{"):
                 DecryptedData = response.json()
@@ -129,15 +136,18 @@ class AuthManager:
         except Exception:
             try:
                 DecryptedData = json.loads(self.decrypt_sm4(result, b64decode(self.default_key)).decode())
-            except Exception as e:
-                raise Exception(f"Login Response Parsing Failed. Status {response.status_code}, Body: {result[:200]}")
-                
+            except Exception:
+                detail = format_http_error_detail(response.status_code, result, url)
+                if response.status_code != 200:
+                    raise Exception(f"登录请求被拒绝 ({detail})")
+                raise Exception(f"登录响应解析失败 ({detail})")
+
         if DecryptedData.get('code') == 500:
             raise Exception(f"Login failed internal error 500: {DecryptedData.get('msg', 'Error')}")
-            
+
         if 'data' not in DecryptedData:
             raise Exception(f"Login failed. 'data' missing in response. {DecryptedData}")
-            
+
         if response.status_code == 200:
             return {
                 "token": DecryptedData['data']['token'],

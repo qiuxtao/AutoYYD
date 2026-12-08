@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
-from core.task_periods import TaskPeriod, parse_task_periods, period_counts, qualified_minute_counts
+from core.task_periods import (
+    TaskPeriod,
+    effective_minute_counts,
+    effective_period_counts,
+    parse_task_periods,
+    qualified_minute_counts,
+)
 from core.yun import YunCore
 from web import models
 from web.database import get_db
@@ -122,10 +128,14 @@ async def edit_schedule_group(
                 s.is_active = True
                 s.last_run_status = "Pending"
             elif s.last_run_status == "已达标" and period_settings_changed:
-                minute_counts = s.user.term_qualified_minutes if s.user else None
-                if minute_counts is None or any(
-                    period.target == 0 or count < period.target
-                    for period, count in zip(periods, period_counts(periods, minute_counts))
+                progress = effective_period_counts(
+                    periods,
+                    s.user.term_effective_minutes if s.user else None,
+                    s.user.current_effective_runs if s.user else None,
+                )
+                if any(
+                    not period.target or count is None or count < period.target
+                    for period, count in zip(periods, progress)
                 ):
                     s.is_active = True
                     s.last_run_status = "Pending"
@@ -418,10 +428,16 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
             target_time, target_run_count = _single_schedule_fields(periods)
             if not periods:
                 target_time, target_run_count = s.target_time, s.target_run_count or 0
-            minute_counts = user.term_qualified_minutes if user else None
-            custom_progress = (
-                period_counts(periods, minute_counts) if periods and minute_counts is not None else None
+            effective_runs = user.current_effective_runs if user else None
+            progress = effective_period_counts(
+                periods, user.term_effective_minutes if user else None, effective_runs,
             )
+            if last_status == "已达标":
+                if any(not period.target or count is not None and count < period.target
+                       for period, count in zip(periods, progress)):
+                    last_status = "目标待复核"
+                elif not periods or any(count is None for count in progress):
+                    last_status = "目标待确认"
             results.append({
                 "id": s.id,
                 "user_id": s.user_id,
@@ -431,8 +447,9 @@ async def get_schedules_json(db: Session = Depends(get_db), _: bool = Depends(ch
                 "random_delay_minutes": s.random_delay_minutes,
                 "target_run_count": target_run_count,
                 "custom_periods": s.custom_periods,
-                "custom_period_progress": custom_progress,
+                "custom_period_progress": progress if any(count is not None for count in progress) else None,
                 "current_qualified_runs": (getattr(s.user, 'current_qualified_runs', 0) or 0) if s.user else 0,
+                "current_effective_runs": effective_runs,
                 "current_total_runs": (getattr(s.user, 'current_total_runs', 0) or 0) if s.user else 0,
                 "current_term_name": getattr(s.user, 'current_term_name', '') if s.user else '',
                 "term_sync_status": getattr(s.user, 'term_sync_status', 'success') if s.user else 'success',
@@ -458,6 +475,7 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
     import time
     from datetime import datetime as _dt
     from core.auth import AuthManager
+    from jobs.daily_quota import business_now
 
     users = db.query(models.User).all()
     config = models.get_or_create_system_config(db)
@@ -481,6 +499,8 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
 
     async def fetch_for_user(u):
         nonlocal synced_count, failed_count
+        u.current_effective_runs = None
+        u.term_effective_minutes = None
         err_msg = ""
         try:
             utc = str(int(time.time()))
@@ -507,7 +527,13 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
             u.yun_token = token
             core = YunCore(token, u.device_id, u.device_name, u.uuid, "", utc,
                            u.school_host, u.school_id, app_edition, md5key, platform_str,
-                           public_key, private_key, cipherkey, cipherkeyencrypted, {})
+                           public_key, private_key, cipherkey, cipherkeyencrypted, {}, u.sys_edition)
+            try:
+                u.current_effective_runs = await core.get_current_effective_runs()
+            except Exception:
+                # 学期列表和明细仍可为时段目标提供有效进度。
+                pass
+
             try:
                 s, terms = await core.get_terms()
             except Exception as e_terms:
@@ -519,7 +545,8 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
                 return
 
             if s and terms:
-                curr_term_obj = YunCore.get_current_term_info(terms)
+                official_term = YunCore.find_automatic_term(terms, business_now().date())
+                curr_term_obj = official_term or YunCore.get_current_term_info(terms)
                 curr_term = curr_term_obj['value']
                 try:
                     s2, data = await core.get_term_history(curr_term)
@@ -537,6 +564,8 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
                     u.current_qualified_runs = qualified
                     u.current_total_runs = summary["total_runs"]
                     u.term_qualified_minutes = qualified_minute_counts(data)
+                    if official_term:
+                        u.term_effective_minutes = effective_minute_counts(data, official_total=u.current_effective_runs)
                     u.current_term_name = curr_term_obj.get('key', curr_term)
                     u.term_runs_updated_at = _dt.now()
                     u.term_sync_status = "success"
@@ -546,6 +575,7 @@ async def sync_term_progress(db: Session = Depends(get_db), _: bool = Depends(ch
                         "user_id": u.id,
                         "username": u.username,
                         "qualified": qualified,
+                        "effective": u.current_effective_runs,
                         "total": summary["total_runs"],
                     })
                     return

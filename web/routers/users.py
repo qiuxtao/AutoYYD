@@ -145,9 +145,11 @@ async def edit_user(
             user.daily_run_limit = daily_run_limit
         if account_changed:
             user.term_qualified_minutes = None
+            user.term_effective_minutes = None
             user.term_runs_updated_at = None
             user.current_term_name = ""
             user.current_qualified_runs = 0
+            user.current_effective_runs = None
             user.current_total_runs = 0
             user.term_sync_status = "pending"
             user.term_sync_error = ""

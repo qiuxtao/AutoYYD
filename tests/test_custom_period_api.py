@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -7,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core import version
+from core.auth import AuthManager
 from core.yun import YunCore
 from jobs import tasks
 from jobs.daily_quota import business_now, sync_qualified_records
@@ -67,15 +69,26 @@ def test_custom_rules_and_history_progress_are_shared_only_within_task(custom_ap
 
     async def get_test_history(self, term_value):
         return True, [
-            {"id": "1", "startTime": "2026-11-20 12:15:00", "qualified": 1},
-            {"id": "2", "startTime": "2026-11-21 00:15:00", "qualified": 1},
-            {"id": "3", "startTime": "2026-11-22 12:45:00", "qualifiedStatus": "不合格"},
+            {"id": "1", "startTime": "2026-11-20 12:15:00", "qualified": 1, "effectiveNum": 1},
+            {"id": "2", "startTime": "2026-11-21 00:15:00", "qualified": 1, "effectiveNum": 1},
+            {"id": "3", "startTime": "2026-11-22 12:45:00", "qualified": 1, "effectiveNum": 0},
         ]
+
+    async def get_test_official_count(self):
+        return 2
+
+    async def get_current_test_term(self):
+        today = business_now().date()
+        start = today - timedelta(days=30)
+        end = today + timedelta(days=30)
+        return True, [{"value": "term", "sjd": f"{start:%Y.%m.%d}-{end:%Y.%m.%d}"}]
 
     with sessions.begin() as db:
         db.add(models.SystemConfig(id=1, yun_app_edition="3.6.7"))
     monkeypatch.setattr(version, "get_latest_app_version", get_test_version)
     monkeypatch.setattr(YunCore, "get_term_history", get_test_history)
+    monkeypatch.setattr(YunCore, "get_current_effective_runs", get_test_official_count)
+    monkeypatch.setattr(YunCore, "get_terms", get_current_test_term)
     response = client.get("/api/users/1/history_by_term", params={
         "term_value": "term", "token": "mock", "is_current": 1,
     })
@@ -87,6 +100,8 @@ def test_custom_rules_and_history_progress_are_shared_only_within_task(custom_ap
     assert user_rows[0]["target_time"] == "12:15"
     assert user_rows[0]["target_run_count"] == 0
     assert user_rows[0]["custom_period_progress"] == [1, 1]
+    assert user_rows[0]["current_qualified_runs"] == 3
+    assert user_rows[0]["current_effective_runs"] == 2
     assert user_rows[1]["custom_period_progress"] == [0]
     assert all(row["custom_period_progress"] is None for row in results if row["user_id"] == 2)
 
@@ -99,7 +114,8 @@ def test_edit_reactivates_achieved_task_only_when_rule_needs_more_runs(custom_ap
         group_id = first.group_id
         first.is_active = second.is_active = False
         first.last_run_status = "已达标"
-        first.user.term_qualified_minutes = {"12:15": 3}
+        first.user.term_qualified_minutes = {"12:15": 5}
+        first.user.term_effective_minutes = {"12:15": 3}
 
     settings = {"group_id": group_id, "route_type": "route", "user_ids": ["1", "2"]}
     unchanged = client.post("/schedules/edit", data={**settings, "custom_periods": json.dumps([NOON])}, follow_redirects=False)
@@ -114,6 +130,108 @@ def test_edit_reactivates_achieved_task_only_when_rule_needs_more_runs(custom_ap
     assert rows[1]["is_active"]
     assert rows[1]["custom_period_progress"] == [3]
     assert not rows[2]["is_active"]
+
+
+def test_old_reached_status_uses_official_effective_progress_for_display(custom_api):
+    client, sessions = custom_api
+    assert _create_task(client, None, target_time="12:15", target_run_count=40).status_code == 303
+    with sessions.begin() as db:
+        schedule = db.query(models.Schedule).filter_by(user_id=1).one()
+        schedule.last_run_status = "已达标"
+        schedule.is_active = False
+        schedule.user.current_qualified_runs = 40
+        schedule.user.term_qualified_minutes = {"12:15": 40}
+        schedule.user.term_effective_minutes = {"12:15": 39}
+
+    def progress_row():
+        return next(row for row in client.get("/api/schedules").json()["data"] if row["user_id"] == 1)
+
+    row = progress_row()
+    assert row["custom_period_progress"] is None
+    assert row["last_run_status"] == "目标待确认"
+
+    with sessions.begin() as db:
+        db.get(models.User, 1).current_effective_runs = 38
+    row = progress_row()
+    assert (row["current_qualified_runs"], row["current_effective_runs"]) == (40, 38)
+    assert row["custom_period_progress"] == [38]
+    assert row["last_run_status"] == "目标待复核"
+    assert not row["is_active"]
+
+    with sessions.begin() as db:
+        db.get(models.User, 1).current_effective_runs = 40
+    row = progress_row()
+    assert row["last_run_status"] == "已达标"
+    assert not row["is_active"]
+
+
+@pytest.mark.parametrize(
+    "official_count,history_available,current_term,omit_last_two,window_progress",
+    [
+        (38, False, True, False, None),
+        (38, True, False, True, None),
+        (None, True, True, False, [38]),
+        (38, True, True, True, [38]),
+        (39, True, True, True, None),
+        (None, True, True, True, None),
+    ],
+)
+def test_batch_sync_keeps_official_and_window_progress_independent(
+    custom_api, monkeypatch, official_count, history_available, current_term, omit_last_two, window_progress,
+):
+    client, sessions = custom_api
+    assert _create_task(client, None, target_time="12:15", target_run_count=40).status_code == 303
+    assert _create_task(client, [NOON]).status_code == 303
+    with sessions.begin() as db:
+        db.add(models.SystemConfig(id=1, yun_app_edition="3.6.7"))
+        for user in db.query(models.User):
+            user.current_effective_runs = 99
+            user.term_effective_minutes = {"12:15": 99}
+
+    today = business_now().date()
+    end = today + timedelta(days=30) if current_term else today - timedelta(days=1)
+    start = today - timedelta(days=30)
+    dates = f"{start:%Y.%m.%d}-{end:%Y.%m.%d}"
+
+    async def get_test_version(**kwargs):
+        return "test-version"
+
+    async def login(self, *_args):
+        return {"token": "mock"}
+
+    async def get_test_terms(self):
+        return True, [{"key": "test-term", "value": "term", "sjd": dates}]
+
+    async def get_test_history(self, _term_value):
+        if not history_available:
+            return False, "历史记录不可用"
+        records = [
+            {"id": str(index), "startTime": "12:15:00", "qualified": 1, "effectiveNum": int(index <= 38)}
+            for index in range(1, 41)
+        ]
+        if omit_last_two:
+            for record in records[-2:]:
+                record.pop("effectiveNum")
+        return True, records
+
+    async def get_official_count(self):
+        return official_count
+
+    monkeypatch.setattr(version, "get_latest_app_version", get_test_version)
+    monkeypatch.setattr(AuthManager, "login", login)
+    monkeypatch.setattr(YunCore, "get_terms", get_test_terms)
+    monkeypatch.setattr(YunCore, "get_term_history", get_test_history)
+    monkeypatch.setattr(YunCore, "get_current_effective_runs", get_official_count)
+    assert client.post("/api/schedules/sync_term_progress").json()["success"]
+
+    rows = client.get("/api/schedules").json()["data"]
+    all_day = [row for row in rows if row["target_run_count"] == 40]
+    windows = [row for row in rows if row["target_run_count"] == NOON["target"]]
+    expected_all_day = [official_count] if official_count is not None else None
+    assert all(row["custom_period_progress"] == expected_all_day for row in all_day)
+    assert all(row["custom_period_progress"] == window_progress for row in windows)
+    if history_available:
+        assert all(row["current_qualified_runs"] == 40 for row in rows)
 
 
 def test_invalid_rules_are_rejected_before_writing_any_schedule(custom_api):

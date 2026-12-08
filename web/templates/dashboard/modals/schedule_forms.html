@@ -4,7 +4,7 @@
             <div id="{{ mode }}_sched_custom_rows"></div>
             <div class="schedule-period-actions">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="addCustomSchedulePeriod('{{ mode }}')">添加时段</button>
-                <small>目标次数填 0 表示不限</small>
+                <small>目标按云端有效次数计算，填 0 表示不限</small>
             </div>
         </fieldset>
         <p id="{{ mode }}_sched_custom_error" class="form-label" role="alert" style="color:var(--danger);" hidden></p>
@@ -16,7 +16,7 @@
                 <label class="form-label schedule-period-name">时段名称
                     <input type="text" class="form-control" data-period-field="name" required>
                 </label>
-                <label class="form-label schedule-period-target">目标次数
+                <label class="form-label schedule-period-target">目标有效次数
                     <span class="schedule-period-number">
                         <input type="number" class="form-control" data-period-field="target" min="0" step="1" required>
                         <span aria-hidden="true">次</span>

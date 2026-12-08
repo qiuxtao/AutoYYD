@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from core import face_service
-from core.task_periods import TaskPeriod
+from core.task_periods import TaskPeriod, effective_minute_counts
 from core.yun import YunCore
 from jobs import tasks as task_jobs
 from web import database as web_db
@@ -49,19 +49,68 @@ def _build_synthetic_face_jpeg(
 
 def test_term_summary_counts_confirmed_runs_without_time_based_caps():
     completed = [
-        {"recordStartTime": "2026-11-04 06:42:00", "qualified": 1} for _ in range(33)
+        {"recordStartTime": "2026-11-04 06:42:00", "qualified": 1, "effectiveNum": 1} for _ in range(33)
     ] + [
-        {"recordStartTime": "2026-11-04 12:30:00", "isQualified": True},
-        {"recordStartTime": "2026-11-04 21:10:00", "qualifiedStatus": "1"},
-        {"qualified": 1},
+        {"recordStartTime": "2026-11-04 12:30:00", "isQualified": True, "effectiveNum": " 2 "},
+        {"recordStartTime": "2026-11-04 21:10:00", "qualifiedStatus": "1", "effectiveNum": None},
+        {"qualified": 1, "effectiveNum": None},
     ]
-    records = completed + [{"qualified": 0}, {"qualifiedStatus": "不合格"}, {}]
+    records = completed + [{"qualified": 0, "effectiveNum": 0}, {"qualifiedStatus": "不合格"}]
 
     assert YunCore.summarize_term_runs(records) == {
         "total_runs": len(records),
         "raw_qualified_runs": len(completed),
+        "effective_runs": 35,
     }
-    assert YunCore.summarize_term_runs([]) == {"total_runs": 0, "raw_qualified_runs": 0}
+    assert YunCore.summarize_term_runs([]) == {"total_runs": 0, "raw_qualified_runs": 0, "effective_runs": 0}
+    assert YunCore.summarize_term_runs(records + [{"qualified": True}])["effective_runs"] is None
+
+
+def test_effective_window_counts_deduplicate_credits_and_use_beijing_times():
+    credited = {"id": 1, "startTime": "2026-11-16T11:15:00Z", "effectiveNum": 2}
+    records = [
+        credited, credited.copy(),
+        {"id": 2, "endTime": "2026-11-16 07:45:42", "effectiveNum": 1},
+        {"id": 3, "isQualified": 1, "endTime": "2026-11-16 20:12:25", "effectiveNum": None},
+        {"id": 4, "isQualified": 1, "endTime": "2026-11-16 20:26:33", "effectiveNum": None},
+    ]
+    assert effective_minute_counts(records) == {"19:15": 2, "07:45": 1}
+    assert YunCore.summarize_term_runs(records)["effective_runs"] == 3
+    assert effective_minute_counts([*records, {"effectiveNum": 1}]) is None
+    assert effective_minute_counts([*records, {**credited, "effectiveNum": 1}]) is None
+
+
+def test_missing_effective_values_require_an_exact_match_to_the_official_total():
+    credited = {"id": 1, "endTime": "2026-11-16 07:45:42", "isQualified": 1, "effectiveNum": 1}
+    omitted = [
+        {"id": 2, "isQualified": 1, "endTime": "2026-11-16 20:12:25"},
+        {"id": 3, "isQualified": 1, "endTime": "2026-11-16 20:26:33"},
+    ]
+    records = [credited, *omitted]
+    assert effective_minute_counts(records) is None
+    assert effective_minute_counts(records, official_total=2) is None
+    assert effective_minute_counts(records, official_total=1) == {"07:45": 1}
+    assert YunCore.effective_term_records(records, official_total=1) == [(credited, 1), (omitted[0], 0), (omitted[1], 0)]
+    assert effective_minute_counts([*records, {**credited, "effectiveNum": "invalid"}], official_total=1) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("response", "expected"), [
+    ('{"code":200,"data":{"qualifiedCount":38,"morningQualifiedCount":7}}', 38),
+    ('{"code":200,"data":{"qualifiedCount":"0"}}', 0),
+    ('{"code":200,"data":{"qualifiedCount":true}}', None),
+    ('{"code":200,"data":{"morningQualifiedCount":7}}', None),
+    ('{"code":500,"data":{"qualifiedCount":38}}', None),
+    ('not json', None),
+])
+async def test_official_effective_total_reads_home_count_only(monkeypatch, response, expected):
+    async def get_home(path, body, *, require_http_success):
+        assert (path, body, require_http_success) == ("/run/getHomeRunInfo", "", True)
+        return response
+
+    core = YunCore.__new__(YunCore)
+    monkeypatch.setattr(core, "default_post", get_home)
+    assert await core.get_current_effective_runs() == expected
 
 
 @pytest.mark.parametrize(("clock", "window", "requested", "allowed"), [

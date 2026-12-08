@@ -58,13 +58,17 @@
         #termStats {
             margin-left: 0 !important;
             display: flex;
-            flex-direction: column; /* 上下堆叠 */
-            align-items: flex-end; /* 右对齐 */
+            flex-direction: column;
+            align-items: center;
             justify-content: center;
-            gap: 2px;
-            white-space: nowrap;
-            font-size: 11px;
+            gap: 6px;
             line-height: 1.2;
+        }
+
+        #termStats .history-stat {
+            margin: 0;
+            padding: 2px 6px;
+            font-size: 10px;
         }
 
         /* 紧凑型 ModernSelect 触发器 */
@@ -144,7 +148,7 @@
 
             #history_term_modern_container {
                 grid-column: 2 / 3 !important;
-                grid-row: 2 !important; /* 移动到第二行，在合格次数左边 */
+                grid-row: 2 !important;
                 width: 180px !important; /* 与桌面端统一 */
                 min-width: 180px !important;
                 max-width: 180px !important;
@@ -191,8 +195,7 @@
                 grid-row: 2 !important; /* 第二行 */
                 margin-left: 0 !important;
                 justify-self: end !important;
-                flex-direction: column !important; /* 确保移动端也是上下堆叠 */
-                align-items: flex-end !important;
+                align-items: flex-end;
             }
             
             /* 移动端彻底隐藏底部遗留的 footer，交由全屏自己掌控 */
